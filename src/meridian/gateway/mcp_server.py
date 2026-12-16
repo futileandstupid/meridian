@@ -1,0 +1,540 @@
+"""Workspace-contained stdio MCP server wiring vertical connectors and profile tools (INV-008)."""
+
+import asyncio
+import tomllib
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+from typing import Annotated, Final
+
+import httpx
+from alloy.domain import ValidatedCoreEnvelope
+from augur.connectors import CapacitiesConnectorConfig
+from augur.domain import (
+    BoundedIngestBatchLimit,
+    ConnectorCapabilitySpec,
+    ConnectorPort,
+    HttpUrlStr,
+    MutationPosture,
+    MutationPostureRank,
+    SearchProviderPort,
+    admits_callable_posture,
+)
+from augur.kernel import HybridWebSearchAdapter
+from bedrock.domain import (
+    ArtifactLakePort,
+    HybridIndexPort,
+    OperationalStatePort,
+    parse_credential_vault_uri,
+)
+from bedrock.index import LanceHybridIndex
+from bedrock.local import LocalCasArtifactLake, LocalSqliteStateStore
+from jezz.agents.providers import GuardedProviderModel
+from jezz.guards import (
+    STRICT_FROZEN_CONFIG,
+    WIRE_TUPLE_VALIDATOR,
+    ContainedPath,
+    IdentifierStr,
+    InstanceGuard,
+    NonNegativeInt,
+    ShortText,
+    jezz_callable,
+    read_bounded_text,
+)
+from jezz.secrets import GuardedSecretProvider
+from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
+from mcp.types import ToolAnnotations
+from pydantic import AliasChoices, BaseModel, Field, ValidationError
+
+from meridian.connectors import (
+    FeedConnectorConfig,
+    FeedVerticalConnector,
+    GuardedAsyncHttpClient,
+    GuardedStateStore,
+    PocketCastsConnectorConfig,
+    PocketCastsVerticalConnector,
+)
+from meridian.domain import DomainProfileRunResult, DomainResearchProfile
+from meridian.profiles import (
+    ProfileExecutionDeps,
+    ProfileExecutionRequest,
+    execute_domain_profile,
+    get_builtin_profile,
+    list_builtin_profiles,
+)
+
+type GuardedMcpServer = Annotated[MCPServer[object], InstanceGuard(MCPServer)]
+type GuardedConnector = Annotated[ConnectorPort, InstanceGuard(ConnectorPort)]
+type ConnectorSeq = Annotated[Sequence[GuardedConnector], Field(max_length=32)]
+type GuardedSearchPort = Annotated[SearchProviderPort, InstanceGuard(SearchProviderPort)]
+type GuardedLakePort = Annotated[ArtifactLakePort, InstanceGuard(ArtifactLakePort)]
+type GuardedIndexPort = Annotated[HybridIndexPort, InstanceGuard(HybridIndexPort)]
+
+DEFAULT_CONNECTORS_TOML_REL: Final[str] = ".meridian/connectors.toml"
+_SERVER_VERSION: Final[str] = "0.1.0"
+_INSTRUCTIONS: Final[str] = (
+    "Meridian Domain Research Profiles & Vertical Connector Hub. Exposes least-privilege "
+    "domain research profiles (software_advisory, personal_synthesis, media_feeds) and "
+    "READ_ONLY RSS/Atom/JSONFeed and PocketCasts capabilities while pruning GATED_WRITE tools."
+)
+_PURE_READ_ANNOTATIONS: Final[ToolAnnotations] = ToolAnnotations(
+    read_only_hint=True,
+    destructive_hint=False,
+    idempotent_hint=True,
+    open_world_hint=False,
+)
+_STATEFUL_RUN_ANNOTATIONS: Final[ToolAnnotations] = ToolAnnotations(
+    read_only_hint=False,
+    destructive_hint=False,
+    idempotent_hint=False,
+    open_world_hint=True,
+)
+_STATEFUL_INGEST_ANNOTATIONS: Final[ToolAnnotations] = ToolAnnotations(
+    read_only_hint=False,
+    destructive_hint=False,
+    idempotent_hint=True,
+    open_world_hint=True,
+)
+
+
+class FeedsTomlSection(BaseModel):
+    """TOML configuration section for ``FeedVerticalConnector``."""
+
+    model_config = STRICT_FROZEN_CONFIG
+
+    urls: Annotated[
+        tuple[ShortText, ...],
+        WIRE_TUPLE_VALIDATOR,
+        Field(max_length=64),
+    ] = Field(default=(), validation_alias=AliasChoices("urls", "feed_urls"))
+    timeout_sec: NonNegativeInt = 15
+    item_limit_per_feed: NonNegativeInt = 25
+
+
+class PocketCastsTomlSection(BaseModel):
+    """TOML configuration section for ``PocketCastsVerticalConnector``."""
+
+    model_config = STRICT_FROZEN_CONFIG
+
+    credential_uri: ShortText | None = Field(
+        default=None,
+        validation_alias=AliasChoices("credential_uri", "credential_ref"),
+    )
+    base_url: HttpUrlStr = "https://api.pocketcasts.com"
+    timeout_sec: NonNegativeInt = 15
+    item_limit: NonNegativeInt = 25
+    base_backoff_ms: NonNegativeInt = 250
+
+
+class CapacitiesTomlSection(BaseModel):
+    """TOML configuration section for optional Capacities draft publication."""
+
+    model_config = STRICT_FROZEN_CONFIG
+
+    space_id: IdentifierStr | None = None
+    credential_uri: ShortText | None = Field(
+        default=None,
+        validation_alias=AliasChoices("credential_uri", "credential_ref"),
+    )
+    base_url: HttpUrlStr = "https://api.capacities.io"
+    timeout_sec: NonNegativeInt = 15
+
+
+class MeridianConnectorsToml(BaseModel):
+    """Workspace-contained ``.meridian/connectors.toml`` schema."""
+
+    model_config = STRICT_FROZEN_CONFIG
+
+    feeds: FeedsTomlSection = Field(default_factory=FeedsTomlSection)
+    pocketcasts: PocketCastsTomlSection = Field(default_factory=PocketCastsTomlSection)
+    capacities: CapacitiesTomlSection = Field(default_factory=CapacitiesTomlSection)
+
+
+class MeridianMcpDependencies(BaseModel):
+    """Optional runtime port overrides injected into ``build_meridian_mcp_server``."""
+
+    model_config = STRICT_FROZEN_CONFIG
+
+    search_provider: GuardedSearchPort | None = None
+    artifact_lake: GuardedLakePort | None = None
+    hybrid_index: GuardedIndexPort | None = None
+    state_store: GuardedStateStore | None = None
+    secret_provider: GuardedSecretProvider | None = Field(default=None, repr=False)
+    capacities_config: CapacitiesConnectorConfig | None = None
+    capacities_http_client: GuardedAsyncHttpClient | None = None
+    synthesizer_model_override: GuardedProviderModel | None = None
+    falsifier_model_override: GuardedProviderModel | None = None
+
+
+class McpProfilesCatalogReport(BaseModel):
+    """Structured JSON report listing Meridian built-in ``DomainResearchProfile`` entries."""
+
+    model_config = STRICT_FROZEN_CONFIG
+
+    profiles: Annotated[
+        tuple[DomainResearchProfile, ...],
+        WIRE_TUPLE_VALIDATOR,
+        Field(max_length=32),
+    ] = ()
+
+
+class McpCapabilitiesReport(BaseModel):
+    """Structured MCP listing of Plane B connector tools admitted by session posture."""
+
+    model_config = STRICT_FROZEN_CONFIG
+
+    session_ceiling: MutationPosture
+    effective_ceiling_rank: MutationPostureRank
+    admitted_capabilities: Annotated[
+        tuple[ConnectorCapabilitySpec, ...],
+        WIRE_TUPLE_VALIDATOR,
+        Field(max_length=128),
+    ] = ()
+
+
+class McpConnectorIngestReport(BaseModel):
+    """Structured report for Plane A vertical connector ingestion into Alloy envelopes."""
+
+    model_config = STRICT_FROZEN_CONFIG
+
+    connector_id: IdentifierStr
+    envelopes_ingested: NonNegativeInt
+    envelopes: Annotated[
+        tuple[ValidatedCoreEnvelope, ...],
+        WIRE_TUPLE_VALIDATOR,
+        Field(max_length=500),
+    ] = ()
+
+
+@jezz_callable
+def load_contained_connectors_toml(
+    anchor_root: Path,
+    config_rel: ShortText | None = None,
+) -> MeridianConnectorsToml:
+    """Load ``config_rel`` or default ``.meridian/connectors.toml`` inside ``anchor_root``."""
+    resolved_anchor = anchor_root.resolve()
+    if config_rel is not None:
+        cfg_cp = ContainedPath.from_parts(resolved_anchor, config_rel)
+        if not cfg_cp.resolved_path.is_file():
+            msg = f"Meridian connector config '{cfg_cp.relative_posix}' does not exist."
+            raise FileNotFoundError(msg)
+        return MeridianConnectorsToml.model_validate(tomllib.loads(read_bounded_text(cfg_cp)))
+
+    default_cp = ContainedPath.from_parts(resolved_anchor, DEFAULT_CONNECTORS_TOML_REL)
+    if not default_cp.resolved_path.is_file():
+        return MeridianConnectorsToml()
+    return MeridianConnectorsToml.model_validate(tomllib.loads(read_bounded_text(default_cp)))
+
+
+@jezz_callable
+def resolve_vertical_connectors(
+    anchor_root: Path,
+    *,
+    config_rel: ShortText | None = None,
+    feed_urls: Annotated[Sequence[ShortText], Field(max_length=64)] = (),
+    pocketcasts_credential_uri: ShortText | None = None,
+    state_store: GuardedStateStore | None = None,
+    secret_provider: GuardedSecretProvider | None = None,
+) -> tuple[GuardedConnector, ...]:
+    """Instantiate configured ``FeedVerticalConnector`` and ``PocketCastsVerticalConnector``."""
+    resolved_anchor = anchor_root.resolve()
+    toml_cfg = load_contained_connectors_toml(resolved_anchor, config_rel)
+    merged_feeds = tuple(dict.fromkeys((*toml_cfg.feeds.urls, *feed_urls)))
+    pc_uri = (
+        pocketcasts_credential_uri
+        if pocketcasts_credential_uri is not None
+        else toml_cfg.pocketcasts.credential_uri
+    )
+    if not merged_feeds and pc_uri is None:
+        return ()
+
+    active_store: OperationalStatePort = (
+        state_store
+        if state_store is not None
+        else LocalSqliteStateStore(ContainedPath.from_parts(resolved_anchor, ".meridian/state.db"))
+    )
+    built: list[ConnectorPort] = []
+    if merged_feeds:
+        f_cfg = FeedConnectorConfig.from_unclamped(
+            feed_urls=merged_feeds,
+            timeout_sec=toml_cfg.feeds.timeout_sec,
+            item_limit_per_feed=toml_cfg.feeds.item_limit_per_feed,
+        )
+        built.append(FeedVerticalConnector(f_cfg, state_store=active_store))
+    if pc_uri is not None:
+        p_cfg = PocketCastsConnectorConfig.from_unclamped(
+            credential_ref=parse_credential_vault_uri(pc_uri),
+            base_url=toml_cfg.pocketcasts.base_url,
+            timeout_sec=toml_cfg.pocketcasts.timeout_sec,
+            item_limit=toml_cfg.pocketcasts.item_limit,
+            base_backoff_ms=toml_cfg.pocketcasts.base_backoff_ms,
+        )
+        built.append(
+            PocketCastsVerticalConnector(
+                p_cfg,
+                state_store=active_store,
+                secret_provider=secret_provider,
+            )
+        )
+    return tuple(built)
+
+
+def _clamp_mcp_ceiling_rank(session_ceiling: MutationPosture) -> MutationPostureRank:
+    return 0 if session_ceiling == MutationPosture.READ_ONLY else 1
+
+
+def _annotations_for_connector_spec(spec: ConnectorCapabilitySpec) -> ToolAnnotations:
+    return ToolAnnotations(
+        read_only_hint=(spec.posture_rank == 0),
+        destructive_hint=False,
+        idempotent_hint=spec.idempotent,
+        open_world_hint=True,
+    )
+
+
+def _register_connector_tools(
+    server: MCPServer[object],
+    connectors: Sequence[ConnectorPort],
+    effective_rank: MutationPostureRank,
+) -> tuple[ConnectorCapabilitySpec, ...]:
+    admitted_specs: list[ConnectorCapabilitySpec] = []
+    for connector in connectors:
+        for bound in connector.bind_capabilities():
+            if not admits_callable_posture(effective_rank, bound.spec.posture_rank):
+                continue
+            admitted_specs.append(bound.spec)
+            server.add_tool(
+                bound.handler,
+                name=bound.spec.name,
+                title=bound.spec.name,
+                description=bound.spec.description,
+                annotations=_annotations_for_connector_spec(bound.spec),
+            )
+    return tuple(admitted_specs)
+
+
+def _build_mcp_profile_deps(
+    anchor: Path,
+    connectors: Sequence[ConnectorPort],
+    runtime_deps: MeridianMcpDependencies | None,
+) -> ProfileExecutionDeps:
+    search = (
+        runtime_deps.search_provider
+        if (runtime_deps is not None and runtime_deps.search_provider is not None)
+        else HybridWebSearchAdapter()
+    )
+    lake = (
+        runtime_deps.artifact_lake
+        if (runtime_deps is not None and runtime_deps.artifact_lake is not None)
+        else LocalCasArtifactLake(ContainedPath.from_parts(anchor, ".meridian/lake"))
+    )
+    index = (
+        runtime_deps.hybrid_index
+        if (runtime_deps is not None and runtime_deps.hybrid_index is not None)
+        else LanceHybridIndex(ContainedPath.from_parts(anchor, ".meridian/lancedb"))
+    )
+    store = (
+        runtime_deps.state_store
+        if (runtime_deps is not None and runtime_deps.state_store is not None)
+        else LocalSqliteStateStore(ContainedPath.from_parts(anchor, ".meridian/state.db"))
+    )
+    return ProfileExecutionDeps(
+        search_provider=search,
+        artifact_lake=lake,
+        hybrid_index=index,
+        connectors=tuple(connectors),
+        capacities_config=(runtime_deps.capacities_config if runtime_deps is not None else None),
+        state_store=store,
+        secret_provider=(runtime_deps.secret_provider if runtime_deps is not None else None),
+        capacities_http_client=(
+            runtime_deps.capacities_http_client if runtime_deps is not None else None
+        ),
+        synthesizer_runtime_model=(
+            runtime_deps.synthesizer_model_override if runtime_deps is not None else None
+        ),
+        falsifier_runtime_model=(
+            runtime_deps.falsifier_model_override if runtime_deps is not None else None
+        ),
+    )
+
+
+async def _execute_mcp_profile_tool(
+    anchor: Path,
+    connectors: Sequence[ConnectorPort],
+    runtime_deps: MeridianMcpDependencies | None,
+    profile_id: str,
+    request: ProfileExecutionRequest,
+) -> DomainProfileRunResult:
+    try:
+        profile = get_builtin_profile(profile_id)
+        deps = _build_mcp_profile_deps(anchor, connectors, runtime_deps)
+        return await execute_domain_profile(profile, request, deps=deps)
+    except (ValidationError, ValueError, TypeError, OSError, RuntimeError, httpx.HTTPError) as exc:
+        raise ToolError(str(exc)) from exc
+
+
+async def _execute_mcp_vertical_ingest(
+    connector_by_id: Mapping[str, ConnectorPort],
+    connector_id: str,
+    limit: BoundedIngestBatchLimit,
+) -> McpConnectorIngestReport:
+    connector = connector_by_id.get(connector_id)
+    if connector is None:
+        known = sorted(connector_by_id)
+        msg = f"Unknown connector_id '{connector_id}'. Registered connectors: {known}."
+        raise ToolError(msg)
+    try:
+        envelopes = await connector.ingest_batch(limit=limit)
+    except (ValidationError, ValueError, TypeError, OSError, RuntimeError, httpx.HTTPError) as exc:
+        raise ToolError(str(exc)) from exc
+    return McpConnectorIngestReport(
+        connector_id=connector.connector_id,
+        envelopes_ingested=len(envelopes),
+        envelopes=envelopes,
+    )
+
+
+def _register_meridian_core_tools(
+    server: MCPServer[object],
+    anchor: Path,
+    active_connectors: Sequence[ConnectorPort],
+    admitted_specs: tuple[ConnectorCapabilitySpec, ...],
+    effective_rank: MutationPostureRank,
+    runtime_deps: MeridianMcpDependencies | None,
+) -> None:
+    effective_posture = (
+        MutationPosture.READ_ONLY if effective_rank == 0 else MutationPosture.DRAFT_ONLY
+    )
+    connector_by_id = {c.connector_id: c for c in active_connectors}
+
+    def _list_profiles() -> McpProfilesCatalogReport:
+        return McpProfilesCatalogReport(profiles=list_builtin_profiles())
+
+    def _list_capabilities() -> McpCapabilitiesReport:
+        return McpCapabilitiesReport(
+            session_ceiling=effective_posture,
+            effective_ceiling_rank=effective_rank,
+            admitted_capabilities=admitted_specs,
+        )
+
+    async def _run_profile_tool(
+        profile_id: IdentifierStr,
+        query: ShortText,
+        dossier_id: IdentifierStr = "meridian-mcp-01",
+        publish_capacities: bool = False,
+        apply_capacities_write: bool = False,
+    ) -> DomainProfileRunResult:
+        allow_apply = apply_capacities_write and effective_rank >= 1
+        req = ProfileExecutionRequest(
+            query=query,
+            dossier_id=dossier_id,
+            publish_to_capacities=publish_capacities,
+            apply_capacities_write=allow_apply,
+        )
+        return await _execute_mcp_profile_tool(
+            anchor,
+            active_connectors,
+            runtime_deps,
+            profile_id,
+            req,
+        )
+
+    async def _ingest_vertical_tool(
+        connector_id: IdentifierStr,
+        limit: BoundedIngestBatchLimit = 25,
+    ) -> McpConnectorIngestReport:
+        return await _execute_mcp_vertical_ingest(connector_by_id, connector_id, limit)
+
+    server.add_tool(
+        _list_profiles,
+        name="meridian_list_profiles",
+        title="List Meridian Built-In Domain Research Profiles",
+        description="Return declarative Meridian domain research profiles and allowlists.",
+        annotations=_PURE_READ_ANNOTATIONS,
+        structured_output=True,
+    )
+    server.add_tool(
+        _list_capabilities,
+        name="meridian_list_capabilities",
+        title="List Posture-Admitted Plane B Capabilities",
+        description="Return effective MCP session posture and admitted connector capability specs.",
+        annotations=_PURE_READ_ANNOTATIONS,
+        structured_output=True,
+    )
+    server.add_tool(
+        _run_profile_tool,
+        name="meridian_run_profile",
+        title="Execute Meridian Domain Research Profile",
+        description="Run least-privilege domain research archiving blobs/passages to bedrock.",
+        annotations=_STATEFUL_RUN_ANNOTATIONS,
+        structured_output=True,
+    )
+    server.add_tool(
+        _ingest_vertical_tool,
+        name="meridian_ingest_vertical",
+        title="Ingest Vertical Connector Batch Into Alloy Envelopes",
+        description="Poll vertical feeds or PocketCasts and persist CAS watermarks in bedrock.",
+        annotations=_STATEFUL_INGEST_ANNOTATIONS,
+        structured_output=True,
+    )
+
+
+@jezz_callable
+def build_meridian_mcp_server(
+    workspace_root: Path | None = None,
+    *,
+    connectors: ConnectorSeq = (),
+    session_ceiling: MutationPosture = MutationPosture.DRAFT_ONLY,
+    config_rel: ShortText | None = None,
+    runtime_deps: MeridianMcpDependencies | None = None,
+) -> GuardedMcpServer:
+    """Build stdio MCP server wiring vertical connectors and truthful ToolAnnotations (INV-008)."""
+    anchor = workspace_root.resolve() if workspace_root is not None else Path.cwd().resolve()
+    active_connectors: tuple[ConnectorPort, ...] = (
+        tuple(connectors)
+        if connectors
+        else resolve_vertical_connectors(
+            anchor,
+            config_rel=config_rel,
+            state_store=(runtime_deps.state_store if runtime_deps is not None else None),
+            secret_provider=(runtime_deps.secret_provider if runtime_deps is not None else None),
+        )
+    )
+    effective_rank = _clamp_mcp_ceiling_rank(session_ceiling)
+    server: MCPServer[object] = MCPServer(
+        name="meridian",
+        title="Meridian Domain Research Profiles & Vertical Connector Hub",
+        instructions=_INSTRUCTIONS,
+        version=_SERVER_VERSION,
+        log_level="WARNING",
+    )
+    admitted_specs = _register_connector_tools(server, active_connectors, effective_rank)
+    _register_meridian_core_tools(
+        server,
+        anchor,
+        active_connectors,
+        admitted_specs,
+        effective_rank,
+        runtime_deps,
+    )
+    return server
+
+
+@jezz_callable
+def run_meridian_mcp_stdio(
+    workspace_root: Path | None = None,
+    *,
+    connectors: ConnectorSeq = (),
+    session_ceiling: MutationPosture = MutationPosture.DRAFT_ONLY,
+    config_rel: ShortText | None = None,
+    runtime_deps: MeridianMcpDependencies | None = None,
+) -> None:
+    """Run the Meridian stdio MCP server over stdin/stdout."""
+    server = build_meridian_mcp_server(
+        workspace_root=workspace_root,
+        connectors=connectors,
+        session_ceiling=session_ceiling,
+        config_rel=config_rel,
+        runtime_deps=runtime_deps,
+    )
+    asyncio.run(server.run_stdio_async())
