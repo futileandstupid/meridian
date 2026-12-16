@@ -1,0 +1,398 @@
+{
+  "charter_id": "CHR-MERIDIAN-01",
+  "title": "Meridian Domain Research Agent Profiles, Least-Privilege Binder, and RSS/PocketCasts Vertical Connectors",
+  "vision": "Declarative domain research profiles, least-privilege Monty/MCP capability binder over augur and conduit, and zero-kernel-churn RSS/Atom/JSONFeed and PocketCasts read-only vertical connectors.",
+  "reality_probe": {
+    "detected_manifests": [
+      "pyproject.toml"
+    ],
+    "detected_languages": [
+      "python"
+    ],
+    "existing_prod_modules": 3,
+    "declared_dependencies": [
+      "alloy",
+      "augur",
+      "bedrock",
+      "conduit",
+      "httpx",
+      "hypothesis",
+      "icontract",
+      "jezz",
+      "mcp",
+      "mypy",
+      "pydantic",
+      "pydantic_ai",
+      "pytest",
+      "pytest_asyncio",
+      "pytest_cov",
+      "ruff"
+    ],
+    "available_binaries": [],
+    "missing_binaries": [],
+    "verified_packages": [],
+    "missing_packages": [],
+    "evidence_digest": "sha256:e3f8c8718b3f1bce3b61220ee3d2991a730f18ac4987b453992eee8797375ace"
+  },
+  "detected_triggers": [
+    "external_boundary",
+    "universal"
+  ],
+  "resolutions": [
+    {
+      "axis": "domain_ontology",
+      "summary": "Z3-proved profile-posture, vertical read-only, feed-limit, timeout, and backoff kernels, DomainResearchProfile allowlist and rubric schemas, and typed SoftwareAdvisoryFinding, CrossContextKnowledgeNote, and MediaEpisodeSynthesisNote outputs.",
+      "decided_constraints": [
+        "Z3-proved profile-posture, vertical read-only, feed-limit, timeout, and backoff kernels, DomainResearchProfile allowlist and rubric schemas, and typed SoftwareAdvisoryFinding, CrossContextKnowledgeNote, and MediaEpisodeSynthesisNote outputs."
+      ]
+    },
+    {
+      "axis": "hazard_mutation_policy",
+      "summary": "Host-only pass/keychain/op/env vault URI resolution, XXE DOCTYPE/ENTITY rejection on XML feeds, global-IP SSRF checks, streamed 512 KiB caps, READ_ONLY vertical posture, and ContainedPath CLI anchors.",
+      "decided_constraints": [
+        "Host-only pass/keychain/op/env vault URI resolution, XXE DOCTYPE/ENTITY rejection on XML feeds, global-IP SSRF checks, streamed 512 KiB caps, READ_ONLY vertical posture, and ContainedPath CLI anchors."
+      ]
+    },
+    {
+      "axis": "scope_and_exclusions",
+      "summary": "Four sequential mandate slices (domain, connectors, profiles, gateway) inside src/meridian/ pinned to jezz@v0.9.3, bedrock@v0.1.0, alloy@v0.1.0, augur@v0.1.0, and conduit@v0.1.0.",
+      "decided_constraints": [
+        "Four sequential mandate slices (domain, connectors, profiles, gateway) inside src/meridian/ pinned to jezz@v0.9.3, bedrock@v0.1.0, alloy@v0.1.0, augur@v0.1.0, and conduit@v0.1.0."
+      ]
+    }
+  ],
+  "hazard_policy": {
+    "mutation_posture": "read_only",
+    "allowed_uri_schemes": [
+      "pass",
+      "keychain",
+      "op",
+      "env"
+    ],
+    "requires_rollback_journal": false,
+    "rate_or_timeout_bound_sec": 30
+  },
+  "scope_exclusions": [
+    "Tidal OAuth/catalog connector (deferred until pulled by a downstream music project).",
+    "Mutating upstream augur research kernel or bedrock persistence port protocols."
+  ],
+  "mandate_queue": [
+    {
+      "mandate_id": "MND-MERIDIAN-01-DOMAIN",
+      "title": "Slice 1 — Meridian Domain Kernels, Least-Privilege Profile Schemas, and Typed Rubrics",
+      "objective": "Implement Z3-proved profile-posture, vertical read-only, feed-limit, timeout, and backoff kernels, DomainResearchProfile allowlist and rubric schemas, and domain-specific Alloy CoreRecord / Pydantic v2 output schemas (SoftwareAdvisoryFinding, CrossContextKnowledgeNote, MediaEpisodeSynthesisNote) in meridian.domain.",
+      "invariants": [
+        {
+          "invariant_id": "INV-001",
+          "statement": "Profile capability admission holds exclusively when a capability is explicitly allowlisted by the DomainResearchProfile and its posture_rank does not exceed the profile ceiling rank.",
+          "verification_symbol": "meridian.domain.bounds.admits_profile_capability_rank"
+        },
+        {
+          "invariant_id": "INV-002",
+          "statement": "Vertical feed and media capability descriptors admit strictly READ_ONLY (rank == 0), feed limits clamp into [1, 200], HTTP timeouts clamp into [1, 30]s, and backoff delays clamp into [100, 60000]ms.",
+          "verification_symbol": "meridian.domain.bounds.admits_vertical_readonly_rank"
+        },
+        {
+          "invariant_id": "INV-003",
+          "statement": "DomainResearchProfile requires non-empty allowlists, distinct synthesizer vs falsifier model vendor families, and domain-typed output closure referencing verified bedrock ProvenanceSpan citations.",
+          "verification_symbol": "meridian.domain.schemas.DomainResearchProfile"
+        }
+      ],
+      "write_scopes": [
+        {
+          "scope_id": "scope_meridian_domain",
+          "owned_files": [
+            "src/meridian/__init__.py",
+            "src/meridian/domain/__init__.py",
+            "src/meridian/domain/bounds.py",
+            "src/meridian/domain/schemas.py"
+          ],
+          "contract_symbols": [
+            "meridian.domain.bounds.admits_profile_capability_rank",
+            "meridian.domain.bounds.admits_vertical_readonly_rank",
+            "meridian.domain.bounds.clamp_feed_item_limit",
+            "meridian.domain.bounds.clamp_http_timeout_sec",
+            "meridian.domain.bounds.clamp_backoff_delay_ms",
+            "meridian.domain.schemas.DomainResearchProfile",
+            "meridian.domain.schemas.DomainProfileRunResult"
+          ],
+          "depends_on": []
+        },
+        {
+          "scope_id": "scope_meridian_domain_tests",
+          "owned_files": [
+            "tests/test_bounds.py",
+            "tests/test_domain_profiles_and_schemas.py"
+          ],
+          "contract_symbols": [
+            "test_admits_profile_capability_rank_requires_allowlist_and_ceiling",
+            "test_domain_research_profile_invariants_and_typed_outputs"
+          ],
+          "depends_on": [
+            "scope_meridian_domain"
+          ]
+        }
+      ],
+      "required_dependencies": [],
+      "consultation_targets": [],
+      "out_of_scope": [
+        "Importing httpx, xml, or mcp inside meridian.domain."
+      ],
+      "open_ambiguities": []
+    },
+    {
+      "mandate_id": "MND-MERIDIAN-02-CONNECTORS",
+      "title": "Slice 2 — RSS/Atom/JSONFeed and PocketCasts Read-Only Vertical Connectors",
+      "objective": "Implement zero-kernel-churn ConnectorPort adapters for RSS 2.0 / Atom 1.0 / JSONFeed 1.1 (with XXE DOCTYPE/ENTITY rejection, global-IP SSRF checks, streamed 512 KiB caps, URL sanitization, and ETag/GUID CAS watermarks) and PocketCasts read-only listening/episode sync (CredentialVaultUriRef auth and Alloy MalformedQuarantine drift isolation).",
+      "invariants": [
+        {
+          "invariant_id": "INV-004",
+          "statement": "FeedVerticalConnector rejects XML payloads containing DOCTYPE or ENTITY declarations prior to parsing, enforces global-IP SSRF checks and streamed 512 KiB caps, sanitizes item URLs, and exposes strictly READ_ONLY (rank == 0) capabilities.",
+          "verification_symbol": "meridian.connectors.feeds.FeedVerticalConnector"
+        },
+        {
+          "invariant_id": "INV-005",
+          "statement": "PocketCastsVerticalConnector enforces READ_ONLY posture, host-resolved CredentialVaultUriRef bearer auth, clamped backoff/timeouts, strict non-null JSON extraction, and Alloy Tier-1 airlock normalization with zero upstream edits to augur or bedrock.",
+          "verification_symbol": "meridian.connectors.pocketcasts.PocketCastsVerticalConnector"
+        }
+      ],
+      "write_scopes": [
+        {
+          "scope_id": "scope_meridian_connectors",
+          "owned_files": [
+            "src/meridian/connectors/__init__.py",
+            "src/meridian/connectors/feeds.py",
+            "src/meridian/connectors/pocketcasts.py"
+          ],
+          "contract_symbols": [
+            "meridian.connectors.feeds.FeedVerticalConnector",
+            "meridian.connectors.pocketcasts.PocketCastsVerticalConnector"
+          ],
+          "depends_on": []
+        },
+        {
+          "scope_id": "scope_meridian_connectors_tests",
+          "owned_files": [
+            "tests/test_vertical_connectors.py"
+          ],
+          "contract_symbols": [
+            "test_feed_xxe_ssrf_and_pocketcasts_readonly_ingest"
+          ],
+          "depends_on": [
+            "scope_meridian_connectors"
+          ]
+        }
+      ],
+      "required_dependencies": [],
+      "consultation_targets": [],
+      "out_of_scope": [
+        "Tidal OAuth/catalog connector (deferred until pulled by a downstream music project)."
+      ],
+      "open_ambiguities": []
+    },
+    {
+      "mandate_id": "MND-MERIDIAN-03-PROFILES",
+      "title": "Slice 3 — Least-Privilege Capability Binder and Three Anchor Domain Research Profiles",
+      "objective": "Implement least-privilege capability binder pruning undeclared connectors and tools across augur, conduit, and meridian, domain rubric verifier, and the three built-in profiles (software_advisory, personal_synthesis, media_feeds) orchestrating augur epistemic research into schema-typed domain outputs and optional Capacities drafts.",
+      "invariants": [
+        {
+          "invariant_id": "INV-006",
+          "statement": "bind_profile_capabilities prunes any connector not in profile.allowed_connector_ids and any tool not satisfying admits_profile_capability_rank so undeclared connectors are unreachable inside the session.",
+          "verification_symbol": "meridian.profiles.binder.bind_profile_capabilities"
+        },
+        {
+          "invariant_id": "INV-007",
+          "statement": "Built-in profiles (software_advisory, personal_synthesis, media_feeds) validate synthesized outputs against profile-specific domain rubrics and ProvenanceSpan closure prior to returning DomainProfileRunResult.",
+          "verification_symbol": "meridian.profiles.runner.execute_domain_profile"
+        }
+      ],
+      "write_scopes": [
+        {
+          "scope_id": "scope_meridian_profiles",
+          "owned_files": [
+            "src/meridian/profiles/__init__.py",
+            "src/meridian/profiles/binder.py",
+            "src/meridian/profiles/catalog.py",
+            "src/meridian/profiles/runner.py"
+          ],
+          "contract_symbols": [
+            "meridian.profiles.binder.bind_profile_capabilities",
+            "meridian.profiles.catalog.list_builtin_profiles",
+            "meridian.profiles.runner.execute_domain_profile"
+          ],
+          "depends_on": []
+        },
+        {
+          "scope_id": "scope_meridian_profiles_tests",
+          "owned_files": [
+            "tests/test_profiles_and_runner.py"
+          ],
+          "contract_symbols": [
+            "test_least_privilege_binding_and_three_builtin_profiles"
+          ],
+          "depends_on": [
+            "scope_meridian_profiles"
+          ]
+        }
+      ],
+      "required_dependencies": [],
+      "consultation_targets": [],
+      "out_of_scope": [
+        "Mutating upstream augur research orchestrator or bedrock persistence ports."
+      ],
+      "open_ambiguities": []
+    },
+    {
+      "mandate_id": "MND-MERIDIAN-04-GATEWAY",
+      "title": "Slice 4 — Meridian CLI, Stdio MCP Hub, and Transactional Workspace Sealer",
+      "objective": "Expose stream-injected meridian CLI (list-profiles, run-profile, ingest-vertical, mcp, seal), workspace-contained stdio MCP server registering TOML/CLI-configured vertical connectors and profile runners with truthful ToolAnnotations, and transactional two-file blueprint.json and dossier.json sealer.",
+      "invariants": [
+        {
+          "invariant_id": "INV-008",
+          "statement": "All CLI anchors (--output-dir, --config, mcp --root) resolve within workspace_root via ContainedPath, Capacities draft publication in run-profile defaults to dry-run unless --apply is passed, meridian mcp wires configured vertical connectors and profile tools with truthful read_only_hint annotations, and workspace sealing rolls back both blueprint.json and dossier.json on failure.",
+          "verification_symbol": "meridian.gateway.cli.run_meridian_cli"
+        }
+      ],
+      "write_scopes": [
+        {
+          "scope_id": "scope_meridian_gateway",
+          "owned_files": [
+            "src/meridian/gateway/__init__.py",
+            "src/meridian/gateway/cli.py",
+            "src/meridian/gateway/mcp_server.py",
+            "src/meridian/gateway/sealer.py"
+          ],
+          "contract_symbols": [
+            "meridian.gateway.cli.run_meridian_cli",
+            "meridian.gateway.mcp_server.build_meridian_mcp_server",
+            "meridian.gateway.sealer.seal_meridian_workspace"
+          ],
+          "depends_on": []
+        },
+        {
+          "scope_id": "scope_meridian_gateway_tests",
+          "owned_files": [
+            "tests/test_gateway_cli_and_mcp.py"
+          ],
+          "contract_symbols": [
+            "test_meridian_cli_dry_run_and_mcp_connector_wiring"
+          ],
+          "depends_on": [
+            "scope_meridian_gateway"
+          ]
+        }
+      ],
+      "required_dependencies": [],
+      "consultation_targets": [],
+      "out_of_scope": [
+        "Exposing GATED_WRITE capabilities over default Meridian stdio MCP sessions."
+      ],
+      "open_ambiguities": []
+    }
+  ],
+  "mandate_dependencies": [],
+  "lot_line_assessments": [
+    {
+      "mandate_id": "MND-MERIDIAN-01-DOMAIN",
+      "disposition": "in_package",
+      "existing_prod_modules": 3,
+      "projected_package_modules": 4,
+      "max_package_modules": 100,
+      "exceeds_package_ceiling": false,
+      "projected_compartment_modules": 3,
+      "max_compartment_modules": 35,
+      "exceeds_compartment_ceiling": false,
+      "inbound_core_importers": 0,
+      "is_zero_fan_in_satellite": true,
+      "public_api_sufficient": true,
+      "net_new_runtime_deps": [],
+      "baseline_triggers": [
+        "external_boundary",
+        "universal"
+      ],
+      "mandate_triggers": [
+        "external_boundary",
+        "universal",
+        "verification_suite"
+      ],
+      "escalated_triggers": [],
+      "rationale": "Mandate fits within JBC-COG-006 floorplate ceilings without uncontained satellite shear."
+    },
+    {
+      "mandate_id": "MND-MERIDIAN-02-CONNECTORS",
+      "disposition": "in_package",
+      "existing_prod_modules": 3,
+      "projected_package_modules": 6,
+      "max_package_modules": 100,
+      "exceeds_package_ceiling": false,
+      "projected_compartment_modules": 3,
+      "max_compartment_modules": 35,
+      "exceeds_compartment_ceiling": false,
+      "inbound_core_importers": 0,
+      "is_zero_fan_in_satellite": true,
+      "public_api_sufficient": true,
+      "net_new_runtime_deps": [],
+      "baseline_triggers": [
+        "external_boundary",
+        "universal"
+      ],
+      "mandate_triggers": [
+        "universal",
+        "verification_suite"
+      ],
+      "escalated_triggers": [],
+      "rationale": "Mandate fits within JBC-COG-006 floorplate ceilings without uncontained satellite shear."
+    },
+    {
+      "mandate_id": "MND-MERIDIAN-03-PROFILES",
+      "disposition": "in_package",
+      "existing_prod_modules": 3,
+      "projected_package_modules": 7,
+      "max_package_modules": 100,
+      "exceeds_package_ceiling": false,
+      "projected_compartment_modules": 4,
+      "max_compartment_modules": 35,
+      "exceeds_compartment_ceiling": false,
+      "inbound_core_importers": 0,
+      "is_zero_fan_in_satellite": true,
+      "public_api_sufficient": true,
+      "net_new_runtime_deps": [],
+      "baseline_triggers": [
+        "external_boundary",
+        "universal"
+      ],
+      "mandate_triggers": [
+        "universal",
+        "verification_suite"
+      ],
+      "escalated_triggers": [],
+      "rationale": "Mandate fits within JBC-COG-006 floorplate ceilings without uncontained satellite shear."
+    },
+    {
+      "mandate_id": "MND-MERIDIAN-04-GATEWAY",
+      "disposition": "in_package",
+      "existing_prod_modules": 3,
+      "projected_package_modules": 7,
+      "max_package_modules": 100,
+      "exceeds_package_ceiling": false,
+      "projected_compartment_modules": 4,
+      "max_compartment_modules": 35,
+      "exceeds_compartment_ceiling": false,
+      "inbound_core_importers": 0,
+      "is_zero_fan_in_satellite": true,
+      "public_api_sufficient": true,
+      "net_new_runtime_deps": [],
+      "baseline_triggers": [
+        "external_boundary",
+        "universal"
+      ],
+      "mandate_triggers": [
+        "universal",
+        "verification_suite"
+      ],
+      "escalated_triggers": [],
+      "rationale": "Mandate fits within JBC-COG-006 floorplate ceilings without uncontained satellite shear."
+    }
+  ],
+  "charter_seal": "sha256:b3281924cff01350e57ba84162449b78b3796f197d19d6c935ca8c984993379b"
+}

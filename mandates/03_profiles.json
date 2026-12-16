@@ -1,0 +1,52 @@
+{
+  "mandate_id": "MND-MERIDIAN-03-PROFILES",
+  "title": "Slice 3 — Least-Privilege Capability Binder and Three Anchor Domain Research Profiles",
+  "objective": "Implement least-privilege capability binder pruning undeclared connectors and tools across augur, conduit, and meridian, domain rubric verifier, and the three built-in profiles (software_advisory, personal_synthesis, media_feeds) orchestrating augur epistemic research into schema-typed domain outputs and optional Capacities drafts.",
+  "invariants": [
+    {
+      "invariant_id": "INV-006",
+      "statement": "bind_profile_capabilities prunes any connector not in profile.allowed_connector_ids and any tool not satisfying admits_profile_capability_rank so undeclared connectors are unreachable inside the session.",
+      "verification_symbol": "meridian.profiles.binder.bind_profile_capabilities"
+    },
+    {
+      "invariant_id": "INV-007",
+      "statement": "Built-in profiles (software_advisory, personal_synthesis, media_feeds) validate synthesized outputs against profile-specific domain rubrics and ProvenanceSpan closure prior to returning DomainProfileRunResult.",
+      "verification_symbol": "meridian.profiles.runner.execute_domain_profile"
+    }
+  ],
+  "write_scopes": [
+    {
+      "scope_id": "scope_meridian_profiles",
+      "owned_files": [
+        "src/meridian/profiles/__init__.py",
+        "src/meridian/profiles/binder.py",
+        "src/meridian/profiles/catalog.py",
+        "src/meridian/profiles/runner.py"
+      ],
+      "contract_symbols": [
+        "meridian.profiles.binder.bind_profile_capabilities",
+        "meridian.profiles.catalog.list_builtin_profiles",
+        "meridian.profiles.runner.execute_domain_profile"
+      ],
+      "depends_on": []
+    },
+    {
+      "scope_id": "scope_meridian_profiles_tests",
+      "owned_files": [
+        "tests/test_profiles_and_runner.py"
+      ],
+      "contract_symbols": [
+        "test_least_privilege_binding_and_three_builtin_profiles"
+      ],
+      "depends_on": [
+        "scope_meridian_profiles"
+      ]
+    }
+  ],
+  "required_dependencies": [],
+  "consultation_targets": [],
+  "out_of_scope": [
+    "Mutating upstream augur research orchestrator or bedrock persistence ports."
+  ],
+  "open_ambiguities": []
+}

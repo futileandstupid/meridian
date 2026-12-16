@@ -1,0 +1,47 @@
+{
+  "mandate_id": "MND-MERIDIAN-04-GATEWAY",
+  "title": "Slice 4 — Meridian CLI, Stdio MCP Hub, and Transactional Workspace Sealer",
+  "objective": "Expose stream-injected meridian CLI (list-profiles, run-profile, ingest-vertical, mcp, seal), workspace-contained stdio MCP server registering TOML/CLI-configured vertical connectors and profile runners with truthful ToolAnnotations, and transactional two-file blueprint.json and dossier.json sealer.",
+  "invariants": [
+    {
+      "invariant_id": "INV-008",
+      "statement": "All CLI anchors (--output-dir, --config, mcp --root) resolve within workspace_root via ContainedPath, Capacities draft publication in run-profile defaults to dry-run unless --apply is passed, meridian mcp wires configured vertical connectors and profile tools with truthful read_only_hint annotations, and workspace sealing rolls back both blueprint.json and dossier.json on failure.",
+      "verification_symbol": "meridian.gateway.cli.run_meridian_cli"
+    }
+  ],
+  "write_scopes": [
+    {
+      "scope_id": "scope_meridian_gateway",
+      "owned_files": [
+        "src/meridian/gateway/__init__.py",
+        "src/meridian/gateway/cli.py",
+        "src/meridian/gateway/mcp_server.py",
+        "src/meridian/gateway/sealer.py"
+      ],
+      "contract_symbols": [
+        "meridian.gateway.cli.run_meridian_cli",
+        "meridian.gateway.mcp_server.build_meridian_mcp_server",
+        "meridian.gateway.sealer.seal_meridian_workspace"
+      ],
+      "depends_on": []
+    },
+    {
+      "scope_id": "scope_meridian_gateway_tests",
+      "owned_files": [
+        "tests/test_gateway_cli_and_mcp.py"
+      ],
+      "contract_symbols": [
+        "test_meridian_cli_dry_run_and_mcp_connector_wiring"
+      ],
+      "depends_on": [
+        "scope_meridian_gateway"
+      ]
+    }
+  ],
+  "required_dependencies": [],
+  "consultation_targets": [],
+  "out_of_scope": [
+    "Exposing GATED_WRITE capabilities over default Meridian stdio MCP sessions."
+  ],
+  "open_ambiguities": []
+}
