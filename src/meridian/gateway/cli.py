@@ -1,0 +1,461 @@
+"""Stream-injected Meridian CLI for list-profiles, run-profile, ingest-vertical, mcp, & seal."""
+
+import argparse
+import asyncio
+import concurrent.futures
+import io
+import sys
+from collections.abc import Callable, Coroutine, Sequence
+from pathlib import Path
+from typing import Annotated, Final
+
+import httpx
+from augur.connectors import CapacitiesConnectorConfig
+from augur.domain import ConnectorPort, MutationPosture
+from augur.kernel import HybridWebSearchAdapter
+from bedrock.domain import CasConflictError, parse_credential_vault_uri
+from bedrock.index import LanceHybridIndex
+from bedrock.local import LocalCasArtifactLake, LocalSqliteStateStore
+from jezz.agents.providers import GuardedProviderModel
+from jezz.guards import (
+    STRICT_FROZEN_CONFIG,
+    WIRE_TUPLE_VALIDATOR,
+    ContainedPath,
+    FiniteFloat,
+    InstanceGuard,
+    jezz_callable,
+)
+from jezz.secrets import GuardedSecretProvider
+from mcp.server.mcpserver import MCPServer
+from pydantic import BaseModel, Field, ValidationError
+
+from meridian.connectors import GuardedAsyncHttpClient, GuardedStateStore
+from meridian.gateway.mcp_server import (
+    CapacitiesTomlSection,
+    GuardedConnector,
+    GuardedIndexPort,
+    GuardedLakePort,
+    GuardedSearchPort,
+    McpConnectorIngestReport,
+    McpProfilesCatalogReport,
+    MeridianMcpDependencies,
+    build_meridian_mcp_server,
+    load_contained_connectors_toml,
+    resolve_vertical_connectors,
+)
+from meridian.gateway.sealer import GuardedGateRunner, seal_meridian_workspace
+from meridian.profiles import (
+    ProfileExecutionDeps,
+    ProfileExecutionRequest,
+    execute_domain_profile,
+    get_builtin_profile,
+    list_builtin_profiles,
+)
+
+type CliExitCode = Annotated[int, Field(ge=0, le=2)]
+type GuardedStream = Annotated[io.TextIOBase, InstanceGuard(io.TextIOBase)]
+type CliArgvSeq = Annotated[Sequence[str], Field(max_length=64)]
+type BoundedCliTimeoutSec = Annotated[FiniteFloat, Field(gt=0.0, le=120.0)]
+type McpRunnerFn = Callable[[MCPServer[object]], None]
+type GuardedMcpRunner = Annotated[McpRunnerFn, InstanceGuard(Callable)]
+
+_CLI_CORO_TIMEOUT_SEC: Final[float] = 120.0
+
+
+class MeridianCliDependencies(BaseModel):
+    """Injectable runtime ports and overrides for hermetic ``run_meridian_cli`` execution."""
+
+    model_config = STRICT_FROZEN_CONFIG
+
+    search_provider: GuardedSearchPort | None = None
+    artifact_lake: GuardedLakePort | None = None
+    hybrid_index: GuardedIndexPort | None = None
+    state_store: GuardedStateStore | None = None
+    secret_provider: GuardedSecretProvider | None = Field(default=None, repr=False)
+    capacities_config: CapacitiesConnectorConfig | None = None
+    capacities_http_client: GuardedAsyncHttpClient | None = None
+    connectors: Annotated[
+        tuple[GuardedConnector, ...],
+        WIRE_TUPLE_VALIDATOR,
+        Field(max_length=32),
+    ] = ()
+    synthesizer_runtime_model: GuardedProviderModel | None = None
+    falsifier_runtime_model: GuardedProviderModel | None = None
+    gate_runner_override: GuardedGateRunner | None = None
+    mcp_runner_override: GuardedMcpRunner | None = None
+    cli_timeout_sec: BoundedCliTimeoutSec = _CLI_CORO_TIMEOUT_SEC
+
+
+def _emit(stream: io.TextIOBase, text: str) -> None:
+    stream.write(text if text.endswith("\n") else f"{text}\n")
+    stream.flush()
+
+
+async def _await_with_deadline[T](
+    coro: Coroutine[object, object, T],
+    timeout_sec: float,
+) -> T:
+    return await asyncio.wait_for(coro, timeout=timeout_sec)
+
+
+def _run_coro_sync[T](
+    coro: Coroutine[object, object, T],
+    *,
+    timeout_sec: float = _CLI_CORO_TIMEOUT_SEC,
+) -> T:
+    effective_timeout = min(_CLI_CORO_TIMEOUT_SEC, max(0.001, float(timeout_sec)))
+    bounded = _await_with_deadline(coro, effective_timeout)
+    try:
+        _ = asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(bounded)
+    pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+    try:
+        future = pool.submit(asyncio.run, bounded)
+        return future.result(timeout=effective_timeout)
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
+
+
+def _add_shared_vertical_flags(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--config", dest="config_path", default=None)
+    parser.add_argument("--feed-url", dest="feed_urls", action="append", default=None)
+    parser.add_argument(
+        "--pocketcasts-credential-uri",
+        dest="pocketcasts_credential_uri",
+        default=None,
+    )
+
+
+def _add_profile_and_ingest_parsers(
+    sub: argparse._SubParsersAction[argparse.ArgumentParser],
+) -> None:
+    _ = sub.add_parser("list-profiles", help="List built-in Meridian domain research profiles.")
+
+    p_run = sub.add_parser("run-profile", help="Execute a Meridian domain research profile.")
+    p_run.add_argument("--profile", dest="profile_id", default="software_advisory")
+    p_run.add_argument("--query", dest="query", required=True)
+    p_run.add_argument("--dossier-id", dest="dossier_id", default="meridian-cli-01")
+    p_run.add_argument("--config", dest="config_path", default=None)
+    p_run.add_argument("--publish-capacities", dest="publish_capacities", action="store_true")
+    p_run.add_argument("--apply", dest="apply", action="store_true", default=False)
+    p_run.add_argument("--capacities-space-id", dest="capacities_space_id", default=None)
+    p_run.add_argument(
+        "--capacities-credential-uri",
+        dest="capacities_credential_uri",
+        default=None,
+    )
+
+    p_ing = sub.add_parser(
+        "ingest-vertical",
+        help="Ingest vertical RSS/Atom/JSONFeed or PocketCasts records into Alloy envelopes.",
+    )
+    p_ing.add_argument(
+        "--connector",
+        dest="connector_id",
+        choices=("feeds", "pocketcasts"),
+        default="feeds",
+    )
+    p_ing.add_argument("--limit", dest="limit", type=int, default=25)
+    _add_shared_vertical_flags(p_ing)
+
+
+def _add_mcp_and_seal_parsers(
+    sub: argparse._SubParsersAction[argparse.ArgumentParser],
+) -> None:
+    p_mcp = sub.add_parser("mcp", help="Run workspace-contained Meridian stdio MCP server.")
+    p_mcp.add_argument("--root", dest="mcp_root", default=None)
+    p_mcp.add_argument(
+        "--posture",
+        dest="posture",
+        choices=("read_only", "draft_only"),
+        default="draft_only",
+    )
+    _add_shared_vertical_flags(p_mcp)
+
+    p_seal = sub.add_parser("seal", help="Transactionally seal blueprint.json and dossier.json.")
+    p_seal.add_argument("--charter", default=".jezz/charter.json")
+    p_seal.add_argument("--dossier", default="dossier.json")
+    p_seal.add_argument("--blueprint", default="blueprint.json")
+    p_seal.add_argument("--output-dir", dest="output_dir", default=None)
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="meridian",
+        description="Declarative domain research profiles, least-privilege binder, & vertical hub.",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+    _add_profile_and_ingest_parsers(sub)
+    _add_mcp_and_seal_parsers(sub)
+    return parser
+
+
+def _resolve_coro_timeout(deps: MeridianCliDependencies | None) -> float:
+    return deps.cli_timeout_sec if deps is not None else _CLI_CORO_TIMEOUT_SEC
+
+
+def _resolve_capacities_config(
+    args: argparse.Namespace,
+    toml_cap: CapacitiesTomlSection,
+    active_deps: MeridianCliDependencies,
+) -> CapacitiesConnectorConfig | None:
+    if active_deps.capacities_config is not None:
+        return active_deps.capacities_config
+    space_id = (
+        str(args.capacities_space_id) if args.capacities_space_id is not None else toml_cap.space_id
+    )
+    cred_uri = (
+        str(args.capacities_credential_uri)
+        if args.capacities_credential_uri is not None
+        else toml_cap.credential_uri
+    )
+    if space_id is None or cred_uri is None:
+        return None
+    return CapacitiesConnectorConfig.from_unclamped(
+        space_id=space_id,
+        credential_ref=parse_credential_vault_uri(cred_uri),
+        base_url=toml_cap.base_url,
+        timeout_sec=toml_cap.timeout_sec,
+    )
+
+
+def _build_cli_profile_deps(
+    args: argparse.Namespace,
+    root: Path,
+    deps: MeridianCliDependencies | None,
+) -> ProfileExecutionDeps:
+    active = deps if deps is not None else MeridianCliDependencies()
+    cfg_rel = str(args.config_path) if args.config_path is not None else None
+    toml_cfg = load_contained_connectors_toml(root, cfg_rel)
+    search = active.search_provider or HybridWebSearchAdapter()
+    lake = active.artifact_lake or LocalCasArtifactLake(
+        ContainedPath.from_parts(root, ".meridian/lake")
+    )
+    index = active.hybrid_index or LanceHybridIndex(
+        ContainedPath.from_parts(root, ".meridian/lancedb")
+    )
+    store = active.state_store or LocalSqliteStateStore(
+        ContainedPath.from_parts(root, ".meridian/state.db")
+    )
+    connectors: tuple[ConnectorPort, ...] = (
+        active.connectors
+        if active.connectors
+        else resolve_vertical_connectors(
+            root,
+            config_rel=cfg_rel,
+            state_store=store,
+            secret_provider=active.secret_provider,
+        )
+    )
+    return ProfileExecutionDeps(
+        search_provider=search,
+        artifact_lake=lake,
+        hybrid_index=index,
+        connectors=connectors,
+        capacities_config=_resolve_capacities_config(args, toml_cfg.capacities, active),
+        state_store=store,
+        secret_provider=active.secret_provider,
+        capacities_http_client=active.capacities_http_client,
+        synthesizer_runtime_model=active.synthesizer_runtime_model,
+        falsifier_runtime_model=active.falsifier_runtime_model,
+    )
+
+
+def _handle_run_profile(
+    args: argparse.Namespace,
+    root: Path,
+    deps: MeridianCliDependencies | None,
+    stdout: io.TextIOBase,
+) -> int:
+    profile = get_builtin_profile(str(args.profile_id))
+    exec_deps = _build_cli_profile_deps(args, root, deps)
+    publish_flag = bool(args.publish_capacities)
+    apply_flag = publish_flag and bool(args.apply)
+    req = ProfileExecutionRequest(
+        query=str(args.query),
+        dossier_id=str(args.dossier_id),
+        publish_to_capacities=publish_flag,
+        apply_capacities_write=apply_flag,
+    )
+    result = _run_coro_sync(
+        execute_domain_profile(profile, req, deps=exec_deps),
+        timeout_sec=_resolve_coro_timeout(deps),
+    )
+    _emit(stdout, result.model_dump_json(indent=2))
+    return 0
+
+
+def _resolve_vertical_for_cli(
+    args: argparse.Namespace,
+    anchor: Path,
+    deps: MeridianCliDependencies | None,
+) -> tuple[ConnectorPort, ...]:
+    active = deps if deps is not None else MeridianCliDependencies()
+    cfg_rel = str(args.config_path) if args.config_path is not None else None
+    if cfg_rel is not None:
+        _ = load_contained_connectors_toml(anchor, cfg_rel)
+    if active.connectors:
+        return active.connectors
+    feeds = tuple(str(u) for u in args.feed_urls) if args.feed_urls else ()
+    pc_uri = (
+        str(args.pocketcasts_credential_uri)
+        if args.pocketcasts_credential_uri is not None
+        else None
+    )
+    return resolve_vertical_connectors(
+        anchor,
+        config_rel=cfg_rel,
+        feed_urls=feeds,
+        pocketcasts_credential_uri=pc_uri,
+        state_store=active.state_store,
+        secret_provider=active.secret_provider,
+    )
+
+
+def _handle_ingest_vertical(
+    args: argparse.Namespace,
+    root: Path,
+    deps: MeridianCliDependencies | None,
+    stdout: io.TextIOBase,
+) -> int:
+    target_id = str(args.connector_id)
+    candidates = _resolve_vertical_for_cli(args, root, deps)
+    matched = next((c for c in candidates if c.connector_id == target_id), None)
+    if matched is None:
+        msg = (
+            f"Vertical connector '{target_id}' is not configured; provide "
+            "--config / .meridian/connectors.toml or CLI connector flags."
+        )
+        raise ValueError(msg)
+    envelopes = _run_coro_sync(
+        matched.ingest_batch(limit=int(args.limit)),
+        timeout_sec=_resolve_coro_timeout(deps),
+    )
+    rep = McpConnectorIngestReport(
+        connector_id=matched.connector_id,
+        envelopes_ingested=len(envelopes),
+        envelopes=envelopes,
+    )
+    _emit(stdout, rep.model_dump_json(indent=2))
+    return 0
+
+
+def _handle_mcp(
+    args: argparse.Namespace,
+    root: Path,
+    deps: MeridianCliDependencies | None,
+) -> int:
+    mcp_root = (
+        ContainedPath.from_parts(root, str(args.mcp_root)).resolved_path
+        if args.mcp_root is not None
+        else root
+    )
+    connectors = _resolve_vertical_for_cli(args, mcp_root, deps)
+    cfg_rel = str(args.config_path) if args.config_path is not None else None
+    mcp_deps = (
+        MeridianMcpDependencies(
+            search_provider=deps.search_provider,
+            artifact_lake=deps.artifact_lake,
+            hybrid_index=deps.hybrid_index,
+            state_store=deps.state_store,
+            secret_provider=deps.secret_provider,
+            capacities_config=deps.capacities_config,
+            capacities_http_client=deps.capacities_http_client,
+            synthesizer_model_override=deps.synthesizer_runtime_model,
+            falsifier_model_override=deps.falsifier_runtime_model,
+        )
+        if deps is not None
+        else None
+    )
+    server = build_meridian_mcp_server(
+        workspace_root=mcp_root,
+        connectors=connectors,
+        session_ceiling=MutationPosture(str(args.posture)),
+        config_rel=cfg_rel,
+        runtime_deps=mcp_deps,
+    )
+    if deps is not None and deps.mcp_runner_override is not None:
+        deps.mcp_runner_override(server)
+        return 0
+    asyncio.run(server.run_stdio_async())
+    return 0
+
+
+def _dispatch_cli(
+    args: argparse.Namespace,
+    root: Path,
+    deps: MeridianCliDependencies | None,
+    stdout: io.TextIOBase,
+) -> int:
+    if args.command == "list-profiles":
+        rep = McpProfilesCatalogReport(profiles=list_builtin_profiles())
+        _emit(stdout, rep.model_dump_json(indent=2))
+        return 0
+    if args.command == "run-profile":
+        return _handle_run_profile(args, root, deps, stdout)
+    if args.command == "ingest-vertical":
+        return _handle_ingest_vertical(args, root, deps, stdout)
+    if args.command == "mcp":
+        return _handle_mcp(args, root, deps)
+    out_dir = (
+        ContainedPath.from_parts(root, str(args.output_dir)).resolved_path
+        if args.output_dir is not None
+        else None
+    )
+    audit = seal_meridian_workspace(
+        root,
+        output_dir=out_dir,
+        charter_rel=str(args.charter),
+        dossier_rel=str(args.dossier),
+        blueprint_rel=str(args.blueprint),
+        gate_runner=(deps.gate_runner_override if deps is not None else None),
+    )
+    _emit(stdout, audit.to_markdown())
+    return 0
+
+
+@jezz_callable
+def run_meridian_cli(
+    argv: CliArgvSeq,
+    *,
+    stdout: GuardedStream,
+    stderr: GuardedStream,
+    workspace_root: Path | None = None,
+    deps: MeridianCliDependencies | None = None,
+) -> CliExitCode:
+    """Execute a Meridian CLI subcommand with ContainedPath anchors and dry-run defaults."""
+    root = workspace_root.resolve() if workspace_root is not None else Path.cwd().resolve()
+    parser = _build_parser()
+    try:
+        args = parser.parse_args(list(argv))
+    except SystemExit as exc:
+        code = exc.code if isinstance(exc.code, int) else 2
+        return 0 if code == 0 else 2
+
+    try:
+        rc = _dispatch_cli(args, root, deps, stdout)
+    except (
+        FileNotFoundError,
+        ImportError,
+        ValidationError,
+        ValueError,
+        TypeError,
+        OSError,
+        TimeoutError,
+        RuntimeError,
+        CasConflictError,
+        httpx.HTTPError,
+    ) as exc:
+        _emit(stderr, f"meridian error: {exc}")
+        return 1
+    return 0 if rc == 0 else 1
+
+
+@jezz_callable
+def main() -> None:
+    """Console script entrypoint for the ``meridian`` CLI."""
+    out_stream = sys.stdout if isinstance(sys.stdout, io.TextIOBase) else io.StringIO()
+    err_stream = sys.stderr if isinstance(sys.stderr, io.TextIOBase) else io.StringIO()
+    rc = run_meridian_cli(tuple(sys.argv[1:64]), stdout=out_stream, stderr=err_stream)
+    raise SystemExit(rc)

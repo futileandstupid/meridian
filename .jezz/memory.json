@@ -50,6 +50,20 @@
         "meridian.profiles.runner.execute_domain_profile",
         "test_least_privilege_binding_and_three_builtin_profiles"
       ]
+    },
+    {
+      "mandate_id": "MND-MERIDIAN-04-GATEWAY",
+      "title": "Slice 4 — Meridian CLI, Stdio MCP Hub, and Transactional Workspace Sealer",
+      "artifact_digest": "22e5ae30136ff8bf90a89355aa6d8a2325f309a66e684f87d55b0aa8cead5fe8",
+      "invariants": [
+        "INV-008 (meridian.gateway.cli.run_meridian_cli): All CLI anchors (--output-dir, --config, mcp --root) resolve within workspace_root via ContainedPath, Capacities draft publication in run-profile defaults to dry-run unless --apply is passed, meridian mcp wires configured vertical connectors and profile tools with truthful read_only_hint annotations, and workspace sealing rolls back both blueprint.json and dossier.json on failure."
+      ],
+      "contract_symbols": [
+        "meridian.gateway.cli.run_meridian_cli",
+        "meridian.gateway.mcp_server.build_meridian_mcp_server",
+        "meridian.gateway.sealer.seal_meridian_workspace",
+        "test_meridian_cli_dry_run_and_mcp_connector_wiring"
+      ]
     }
   ],
   "architectural_notes": [],

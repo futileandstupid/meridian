@@ -26,7 +26,7 @@
       "max_modules": 35,
       "public_symbol_count": 20,
       "breaker_count": 9,
-      "topological_rank": 1,
+      "topological_rank": 2,
       "redline_status": "existing"
     },
     {
@@ -39,7 +39,20 @@
       "max_modules": 35,
       "public_symbol_count": 17,
       "breaker_count": 14,
-      "topological_rank": 2,
+      "topological_rank": 3,
+      "redline_status": "existing"
+    },
+    {
+      "room_id": "meridian/gateway",
+      "label": "gateway",
+      "member_id": ".",
+      "language": "python",
+      "wall_rating": "compartment_wall",
+      "module_count": 4,
+      "max_modules": 35,
+      "public_symbol_count": 18,
+      "breaker_count": 18,
+      "topological_rank": 0,
       "redline_status": "existing"
     },
     {
@@ -52,7 +65,7 @@
       "max_modules": 35,
       "public_symbol_count": 10,
       "breaker_count": 10,
-      "topological_rank": 0,
+      "topological_rank": 1,
       "redline_status": "existing"
     }
   ],
@@ -79,6 +92,13 @@
       "thickness_px": 2
     },
     {
+      "wall_id": "wall:meridian/gateway:envelope",
+      "room_id": "meridian/gateway",
+      "adjacent_room_id": "",
+      "rating": "compartment_wall",
+      "thickness_px": 2
+    },
+    {
       "wall_id": "wall:meridian/profiles:envelope",
       "room_id": "meridian/profiles",
       "adjacent_room_id": "",
@@ -89,6 +109,27 @@
       "wall_id": "wall:meridian/connectors|meridian/domain",
       "room_id": "meridian/connectors",
       "adjacent_room_id": "meridian/domain",
+      "rating": "compartment_wall",
+      "thickness_px": 2
+    },
+    {
+      "wall_id": "wall:meridian/connectors|meridian/gateway",
+      "room_id": "meridian/connectors",
+      "adjacent_room_id": "meridian/gateway",
+      "rating": "compartment_wall",
+      "thickness_px": 2
+    },
+    {
+      "wall_id": "wall:meridian/domain|meridian/gateway",
+      "room_id": "meridian/domain",
+      "adjacent_room_id": "meridian/gateway",
+      "rating": "compartment_wall",
+      "thickness_px": 2
+    },
+    {
+      "wall_id": "wall:meridian/gateway|meridian/profiles",
+      "room_id": "meridian/gateway",
+      "adjacent_room_id": "meridian/profiles",
       "rating": "compartment_wall",
       "thickness_px": 2
     },
@@ -541,6 +582,278 @@
       "redline_status": "existing"
     },
     {
+      "pin_id": "meridian/gateway::in:BoundedCliTimeoutSec",
+      "room_id": "meridian/gateway",
+      "symbol_name": "BoundedCliTimeoutSec",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/gateway::in:CapacitiesTomlSection",
+      "room_id": "meridian/gateway",
+      "symbol_name": "CapacitiesTomlSection",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/gateway::in:CliArgvSeq",
+      "room_id": "meridian/gateway",
+      "symbol_name": "CliArgvSeq",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/gateway::in:CliExitCode",
+      "room_id": "meridian/gateway",
+      "symbol_name": "CliExitCode",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/gateway::in:ConnectorSeq",
+      "room_id": "meridian/gateway",
+      "symbol_name": "ConnectorSeq",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/gateway::in:DEFAULT_CONNECTORS_TOML_REL",
+      "room_id": "meridian/gateway",
+      "symbol_name": "DEFAULT_CONNECTORS_TOML_REL",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/gateway::in:FeedsTomlSection",
+      "room_id": "meridian/gateway",
+      "symbol_name": "FeedsTomlSection",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/gateway::in:GuardedConnector",
+      "room_id": "meridian/gateway",
+      "symbol_name": "GuardedConnector",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/gateway::in:GuardedGateRunner",
+      "room_id": "meridian/gateway",
+      "symbol_name": "GuardedGateRunner",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/gateway::in:GuardedIndexPort",
+      "room_id": "meridian/gateway",
+      "symbol_name": "GuardedIndexPort",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/gateway::in:GuardedLakePort",
+      "room_id": "meridian/gateway",
+      "symbol_name": "GuardedLakePort",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/gateway::in:GuardedMcpRunner",
+      "room_id": "meridian/gateway",
+      "symbol_name": "GuardedMcpRunner",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/gateway::in:GuardedMcpServer",
+      "room_id": "meridian/gateway",
+      "symbol_name": "GuardedMcpServer",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/gateway::in:GuardedSealedWriter",
+      "room_id": "meridian/gateway",
+      "symbol_name": "GuardedSealedWriter",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/gateway::in:GuardedSearchPort",
+      "room_id": "meridian/gateway",
+      "symbol_name": "GuardedSearchPort",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/gateway::in:GuardedStream",
+      "room_id": "meridian/gateway",
+      "symbol_name": "GuardedStream",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/gateway::in:McpCapabilitiesReport",
+      "room_id": "meridian/gateway",
+      "symbol_name": "McpCapabilitiesReport",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/gateway::in:McpConnectorIngestReport",
+      "room_id": "meridian/gateway",
+      "symbol_name": "McpConnectorIngestReport",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/gateway::in:McpProfilesCatalogReport",
+      "room_id": "meridian/gateway",
+      "symbol_name": "McpProfilesCatalogReport",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/gateway::in:MeridianCliDependencies",
+      "room_id": "meridian/gateway",
+      "symbol_name": "MeridianCliDependencies",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/gateway::in:MeridianConnectorsToml",
+      "room_id": "meridian/gateway",
+      "symbol_name": "MeridianConnectorsToml",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/gateway::in:MeridianMcpDependencies",
+      "room_id": "meridian/gateway",
+      "symbol_name": "MeridianMcpDependencies",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/gateway::in:PocketCastsTomlSection",
+      "room_id": "meridian/gateway",
+      "symbol_name": "PocketCastsTomlSection",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/gateway::in:SealedArtifactText",
+      "room_id": "meridian/gateway",
+      "symbol_name": "SealedArtifactText",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/gateway::in:SealedTextWriterFn",
+      "room_id": "meridian/gateway",
+      "symbol_name": "SealedTextWriterFn",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/gateway::in:atomic_write_contained_text",
+      "room_id": "meridian/gateway",
+      "symbol_name": "atomic_write_contained_text",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/gateway::in:build_meridian_mcp_server",
+      "room_id": "meridian/gateway",
+      "symbol_name": "build_meridian_mcp_server",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/gateway::in:load_contained_connectors_toml",
+      "room_id": "meridian/gateway",
+      "symbol_name": "load_contained_connectors_toml",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/gateway::in:main",
+      "room_id": "meridian/gateway",
+      "symbol_name": "main",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/gateway::in:resolve_vertical_connectors",
+      "room_id": "meridian/gateway",
+      "symbol_name": "resolve_vertical_connectors",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/gateway::in:run_meridian_cli",
+      "room_id": "meridian/gateway",
+      "symbol_name": "run_meridian_cli",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/gateway::in:run_meridian_mcp_stdio",
+      "room_id": "meridian/gateway",
+      "symbol_name": "run_meridian_mcp_stdio",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/gateway::in:seal_meridian_workspace",
+      "room_id": "meridian/gateway",
+      "symbol_name": "seal_meridian_workspace",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/gateway::in:write_sealed_pair_transactional",
+      "room_id": "meridian/gateway",
+      "symbol_name": "write_sealed_pair_transactional",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
       "pin_id": "meridian/profiles::in:ConnectorPortSeq",
       "room_id": "meridian/profiles",
       "symbol_name": "ConnectorPortSeq",
@@ -664,6 +977,30 @@
       "pin_id": "meridian/connectors::out:meridian/domain",
       "room_id": "meridian/connectors",
       "symbol_name": "out->meridian/domain",
+      "direction": "outbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/gateway::out:meridian/connectors",
+      "room_id": "meridian/gateway",
+      "symbol_name": "out->meridian/connectors",
+      "direction": "outbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/gateway::out:meridian/domain",
+      "room_id": "meridian/gateway",
+      "symbol_name": "out->meridian/domain",
+      "direction": "outbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/gateway::out:meridian/profiles",
+      "room_id": "meridian/gateway",
+      "symbol_name": "out->meridian/profiles",
       "direction": "outbound_port",
       "has_circuit_breaker": true,
       "redline_status": "existing"
@@ -825,6 +1162,114 @@
       "guard_kind": "jezz_callable"
     },
     {
+      "breaker_id": "meridian/gateway::cb:CapacitiesTomlSection",
+      "room_id": "meridian/gateway",
+      "symbol_name": "CapacitiesTomlSection",
+      "guard_kind": "strict_schema"
+    },
+    {
+      "breaker_id": "meridian/gateway::cb:FeedsTomlSection",
+      "room_id": "meridian/gateway",
+      "symbol_name": "FeedsTomlSection",
+      "guard_kind": "strict_schema"
+    },
+    {
+      "breaker_id": "meridian/gateway::cb:McpCapabilitiesReport",
+      "room_id": "meridian/gateway",
+      "symbol_name": "McpCapabilitiesReport",
+      "guard_kind": "strict_schema"
+    },
+    {
+      "breaker_id": "meridian/gateway::cb:McpConnectorIngestReport",
+      "room_id": "meridian/gateway",
+      "symbol_name": "McpConnectorIngestReport",
+      "guard_kind": "strict_schema"
+    },
+    {
+      "breaker_id": "meridian/gateway::cb:McpProfilesCatalogReport",
+      "room_id": "meridian/gateway",
+      "symbol_name": "McpProfilesCatalogReport",
+      "guard_kind": "strict_schema"
+    },
+    {
+      "breaker_id": "meridian/gateway::cb:MeridianCliDependencies",
+      "room_id": "meridian/gateway",
+      "symbol_name": "MeridianCliDependencies",
+      "guard_kind": "strict_schema"
+    },
+    {
+      "breaker_id": "meridian/gateway::cb:MeridianConnectorsToml",
+      "room_id": "meridian/gateway",
+      "symbol_name": "MeridianConnectorsToml",
+      "guard_kind": "strict_schema"
+    },
+    {
+      "breaker_id": "meridian/gateway::cb:MeridianMcpDependencies",
+      "room_id": "meridian/gateway",
+      "symbol_name": "MeridianMcpDependencies",
+      "guard_kind": "strict_schema"
+    },
+    {
+      "breaker_id": "meridian/gateway::cb:PocketCastsTomlSection",
+      "room_id": "meridian/gateway",
+      "symbol_name": "PocketCastsTomlSection",
+      "guard_kind": "strict_schema"
+    },
+    {
+      "breaker_id": "meridian/gateway::cb:atomic_write_contained_text",
+      "room_id": "meridian/gateway",
+      "symbol_name": "atomic_write_contained_text",
+      "guard_kind": "jezz_callable"
+    },
+    {
+      "breaker_id": "meridian/gateway::cb:build_meridian_mcp_server",
+      "room_id": "meridian/gateway",
+      "symbol_name": "build_meridian_mcp_server",
+      "guard_kind": "jezz_callable"
+    },
+    {
+      "breaker_id": "meridian/gateway::cb:load_contained_connectors_toml",
+      "room_id": "meridian/gateway",
+      "symbol_name": "load_contained_connectors_toml",
+      "guard_kind": "jezz_callable"
+    },
+    {
+      "breaker_id": "meridian/gateway::cb:main",
+      "room_id": "meridian/gateway",
+      "symbol_name": "main",
+      "guard_kind": "jezz_callable"
+    },
+    {
+      "breaker_id": "meridian/gateway::cb:resolve_vertical_connectors",
+      "room_id": "meridian/gateway",
+      "symbol_name": "resolve_vertical_connectors",
+      "guard_kind": "jezz_callable"
+    },
+    {
+      "breaker_id": "meridian/gateway::cb:run_meridian_cli",
+      "room_id": "meridian/gateway",
+      "symbol_name": "run_meridian_cli",
+      "guard_kind": "jezz_callable"
+    },
+    {
+      "breaker_id": "meridian/gateway::cb:run_meridian_mcp_stdio",
+      "room_id": "meridian/gateway",
+      "symbol_name": "run_meridian_mcp_stdio",
+      "guard_kind": "jezz_callable"
+    },
+    {
+      "breaker_id": "meridian/gateway::cb:seal_meridian_workspace",
+      "room_id": "meridian/gateway",
+      "symbol_name": "seal_meridian_workspace",
+      "guard_kind": "jezz_callable"
+    },
+    {
+      "breaker_id": "meridian/gateway::cb:write_sealed_pair_transactional",
+      "room_id": "meridian/gateway",
+      "symbol_name": "write_sealed_pair_transactional",
+      "guard_kind": "jezz_callable"
+    },
+    {
       "breaker_id": "meridian/profiles::cb:ProfileExecutionDeps",
       "room_id": "meridian/profiles",
       "symbol_name": "ProfileExecutionDeps",
@@ -897,6 +1342,42 @@
         "clamp_http_timeout_sec"
       ],
       "call_count": 20,
+      "has_breaker_guard": true,
+      "redline_status": "existing"
+    },
+    {
+      "bus_id": "meridian/gateway->meridian/connectors",
+      "source_room": "meridian/gateway",
+      "target_room": "meridian/connectors",
+      "port_symbols": [
+        "FeedVerticalConnector",
+        "PocketCastsVerticalConnector"
+      ],
+      "call_count": 2,
+      "has_breaker_guard": true,
+      "redline_status": "existing"
+    },
+    {
+      "bus_id": "meridian/gateway->meridian/domain",
+      "source_room": "meridian/gateway",
+      "target_room": "meridian/domain",
+      "port_symbols": [],
+      "call_count": 0,
+      "has_breaker_guard": true,
+      "redline_status": "existing"
+    },
+    {
+      "bus_id": "meridian/gateway->meridian/profiles",
+      "source_room": "meridian/gateway",
+      "target_room": "meridian/profiles",
+      "port_symbols": [
+        "ProfileExecutionDeps",
+        "ProfileExecutionRequest",
+        "execute_domain_profile",
+        "get_builtin_profile",
+        "list_builtin_profiles"
+      ],
+      "call_count": 10,
       "has_breaker_guard": true,
       "redline_status": "existing"
     },
@@ -1042,6 +1523,55 @@
       "redline_status": "existing"
     },
     {
+      "riser_id": "meridian/gateway=>riser:external_package:alloy",
+      "room_id": "meridian/gateway",
+      "kind": "external_package",
+      "target_name": "alloy",
+      "redline_status": "existing"
+    },
+    {
+      "riser_id": "meridian/gateway=>riser:external_package:augur",
+      "room_id": "meridian/gateway",
+      "kind": "external_package",
+      "target_name": "augur",
+      "redline_status": "existing"
+    },
+    {
+      "riser_id": "meridian/gateway=>riser:external_package:bedrock",
+      "room_id": "meridian/gateway",
+      "kind": "external_package",
+      "target_name": "bedrock",
+      "redline_status": "existing"
+    },
+    {
+      "riser_id": "meridian/gateway=>riser:external_package:jezz",
+      "room_id": "meridian/gateway",
+      "kind": "external_package",
+      "target_name": "jezz",
+      "redline_status": "existing"
+    },
+    {
+      "riser_id": "meridian/gateway=>riser:external_package:mcp",
+      "room_id": "meridian/gateway",
+      "kind": "external_package",
+      "target_name": "mcp",
+      "redline_status": "existing"
+    },
+    {
+      "riser_id": "meridian/gateway=>riser:external_package:pydantic",
+      "room_id": "meridian/gateway",
+      "kind": "external_package",
+      "target_name": "pydantic",
+      "redline_status": "existing"
+    },
+    {
+      "riser_id": "meridian/gateway=>riser:network_io:httpx",
+      "room_id": "meridian/gateway",
+      "kind": "network_io",
+      "target_name": "httpx",
+      "redline_status": "existing"
+    },
+    {
       "riser_id": "meridian/profiles=>riser:external_package:alloy",
       "room_id": "meridian/profiles",
       "kind": "external_package",
@@ -1079,5 +1609,5 @@
   ],
   "invariant_pins": [],
   "redlines": [],
-  "netlist_digest": "sha256:7388119dc378ca99ddcc0e289c3b2356f11724bd4bdee3d75b6fb065b50a4aec"
+  "netlist_digest": "sha256:dc2b46e7ee7a932d2529c8a6fcb01bec7db6b29d955d54854aeef2a1a3fa2775"
 }

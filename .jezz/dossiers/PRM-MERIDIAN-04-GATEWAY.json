@@ -1,0 +1,12 @@
+{
+  "permit_id": "PRM-MERIDIAN-04-GATEWAY",
+  "mandate_id": "MND-MERIDIAN-04-GATEWAY",
+  "head_sha": "ac0ac3f02c11516b7f0e43a874243459bb78d6e9",
+  "red_attestation_digest": "sha256:7a237e661379269e775c50fd74b6ec7e30bac89eadbed099eb5086a411cf44dc",
+  "green_test_digest": "sha256:90aaae5a717aa3857d96d21979f9b4027f8300953d3b903c6cac38029e8528af",
+  "artifact_digest": "sha256:22e5ae30136ff8bf90a89355aa6d8a2325f309a66e684f87d55b0aa8cead5fe8",
+  "dossier_relpath": ".jezz/dossiers/PRM-MERIDIAN-04-GATEWAY.json",
+  "contract_obligations_checked": 6,
+  "sealed_at_iso": "2026-12-16T19:41:50Z",
+  "receipt_seal": "sha256:eb7c63c8bba561b5d85e2a73f552e802b7e265663622741d49f18a4d5218e997"
+}
