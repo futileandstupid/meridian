@@ -64,6 +64,59 @@
         "meridian.gateway.sealer.seal_meridian_workspace",
         "test_meridian_cli_dry_run_and_mcp_connector_wiring"
       ]
+    },
+    {
+      "mandate_id": "MND-MERIDIAN-05-DOMAIN-INV009",
+      "title": "Permit 1 — Canonical Allowlist Whitespace Rejection and Rubric Count Consistency (INV-009)",
+      "artifact_digest": "42337eac334fe7a1a5a7ea36094c77000ca33d9ca096be8a77b8802e5d9baa3f",
+      "invariants": [
+        "INV-009 (meridian.domain.schemas.DomainRubricAuditReport): Every allowlist identifier in DomainResearchProfile rejects leading/trailing whitespace (entry == entry.strip()), and DomainRubricAuditReport enforces consistency between passed=True and claim/artifact counts (supported_claim_count >= 1, distinct_artifact_count >= 1, and refuted_claim_count == 0 whenever any zero-refutation criterion is present and passed)."
+      ],
+      "contract_symbols": [
+        "meridian.domain.schemas.DomainResearchProfile",
+        "meridian.domain.schemas.DomainRubricAuditReport",
+        "test_inv009_allowlist_whitespace_and_rubric_count_consistency"
+      ]
+    },
+    {
+      "mandate_id": "MND-MERIDIAN-06-CONNECTORS-INV010",
+      "title": "Permit 2 — PocketCasts RFC 9110 Retry-After and Staged Batch Watermark Commits (INV-010)",
+      "artifact_digest": "5e4d9e50dd09ac0aacabb9e48a7156b2386932ffad3cdd66392c51c453fc1b7a",
+      "invariants": [
+        "INV-010 (meridian.connectors.pocketcasts.PocketCastsVerticalConnector): compute_pocketcasts_retry_delay_ms honors Retry-After strictly when the stripped header consists of ASCII digits (^[0-9]+$, clamping delay_sec * 1000 via clamp_backoff_delay_ms and falling back to exponential backoff on non-RFC tokens), and ingest_with_quarantine stages episode watermark updates and commits CAS state only after all batch items are normalized while isolating corrupt prior watermark JSON per item."
+      ],
+      "contract_symbols": [
+        "meridian.connectors.pocketcasts.compute_pocketcasts_retry_delay_ms",
+        "meridian.connectors.pocketcasts.PocketCastsVerticalConnector",
+        "test_inv010_pocketcasts_rfc9110_retry_after_and_staged_watermarks"
+      ]
+    },
+    {
+      "mandate_id": "MND-MERIDIAN-07-PROFILES-INV011",
+      "title": "Permit 3 — Connector Ownership Anti-Spoofing, Severity Word Boundaries, and Publish Pre-Flight (INV-011)",
+      "artifact_digest": "3a3782183b2ebae50487f1f036714480df02e479d0b043748da79f2984f6f2c2",
+      "invariants": [
+        "INV-011 (meridian.profiles.binder.bind_profile_capabilities): bind_profile_capabilities rejects duplicate connector.connector_id entries across connectors and raises ValueError whenever bound.spec.connector_id != connector.connector_id; _infer_advisory_severity matches whole-word severity tokens while excluding negated prefixes (not, non, no, without); evaluate_profile_rubric raises ValueError on missing claim verdicts; and execute_domain_profile pre-flights Capacities publish preconditions prior to run_epistemic_research under asyncio.timeout(float(profile.timeout_sec) * 3.0)."
+      ],
+      "contract_symbols": [
+        "meridian.profiles.binder.bind_profile_capabilities",
+        "meridian.profiles.runner.evaluate_profile_rubric",
+        "meridian.profiles.runner.execute_domain_profile",
+        "test_inv011_connector_ownership_severity_verdict_and_preflight"
+      ]
+    },
+    {
+      "mandate_id": "MND-MERIDIAN-08-GATEWAY-INV012",
+      "title": "Permit 4 — CLI Finite Deadline & Exit Mapping, MCP 120s Handler Deadlines, and Positive TOML Bounds (INV-012)",
+      "artifact_digest": "cdf5200893f1dabab20c2a27e0b89b1fac1493c7ccd177f6c2c6d1de8bba138f",
+      "invariants": [
+        "INV-012 (meridian.gateway.cli.run_meridian_cli): _run_coro_sync rejects non-finite or <= 0 timeout_sec values with ValueError; run_meridian_cli maps SystemExit(0 | None) to 0, nonzero SystemExit to 2, and catches Exception returning bounded exit code 1 with stderr diagnostics; MCP tool handlers enforce bounded asyncio.wait_for (120.0s) raising ToolError on timeout or failure; and TOML timeout/limit fields require >= 1 (BoundedHttpTimeoutSec / BoundedFeedItemLimit)."
+      ],
+      "contract_symbols": [
+        "meridian.gateway.cli.run_meridian_cli",
+        "meridian.gateway.mcp_server.build_meridian_mcp_server",
+        "test_inv012_cli_deadlines_exit_codes_mcp_timeouts_and_toml_bounds"
+      ]
     }
   ],
   "architectural_notes": [],

@@ -1,4 +1,4 @@
-"""Unit and Hypothesis property tests for ``meridian.connectors`` (INV-004..INV-005)."""
+"""Unit and Hypothesis property tests for ``meridian.connectors`` (INV-004..INV-005, 010)."""
 
 import asyncio
 import codecs
@@ -11,11 +11,25 @@ import httpx
 import pytest
 from augur.domain import ConnectorPort, MutationPosture
 from augur.sandbox.monty_firewall import build_posture_scoped_toolset
-from bedrock.domain import OperationalStatePort, parse_credential_vault_uri
+from bedrock.domain import (
+    BoundedCasVersion,
+    BoundedInlineStateBytes,
+    BoundedKeyPageLimit,
+    OperationalStatePort,
+    VersionedStateRecord,
+    compute_sha256_hex,
+    parse_credential_vault_uri,
+)
 from bedrock.local import LocalSqliteStateStore
 from hypothesis import given
 from hypothesis import strategies as st
-from jezz.guards import BudgetExceededError, ContainedPath, ShortText
+from jezz.guards import (
+    BudgetExceededError,
+    ContainedPath,
+    IdentifierStr,
+    NonNegativeInt,
+    ShortText,
+)
 from jezz.secrets import DEFAULT_AGENT_REASON
 from pydantic import SecretStr
 
@@ -86,6 +100,59 @@ class _HermeticVaultProvider:
 
     def recorded_uris(self) -> tuple[str, ...]:
         return tuple(sorted(self._entries))
+
+
+class _FaultyWatermarkStore:
+    """OperationalStatePort wrapper injecting mid-batch read faults with LCOM4 == 1."""
+
+    def __init__(
+        self,
+        delegate: OperationalStatePort,
+        counters: dict[str, int],
+    ) -> None:
+        self._ctx: tuple[OperationalStatePort, dict[str, int]] = (delegate, counters)
+
+    def get_state(
+        self,
+        namespace: IdentifierStr,
+        state_key: IdentifierStr,
+    ) -> VersionedStateRecord | None:
+        delegate, counters = self._ctx
+        counters["gets"] = counters.get("gets", 0) + 1
+        fail_on_get = counters.get("fail_on_get", 0)
+        if fail_on_get > 0 and counters["gets"] == fail_on_get:
+            msg = "simulated mid-batch state read failure"
+            raise OSError(msg)
+        return delegate.get_state(namespace, state_key)
+
+    def put_state_cas(
+        self,
+        namespace: IdentifierStr,
+        state_key: IdentifierStr,
+        payload_bytes: BoundedInlineStateBytes,
+        *,
+        expected_version: BoundedCasVersion,
+        updated_at_epoch_ms: NonNegativeInt,
+        spill_artifact_uri: ShortText | None = None,
+    ) -> VersionedStateRecord:
+        delegate, counters = self._ctx
+        counters["puts"] = counters.get("puts", 0) + 1
+        return delegate.put_state_cas(
+            namespace,
+            state_key,
+            payload_bytes,
+            expected_version=expected_version,
+            updated_at_epoch_ms=updated_at_epoch_ms,
+            spill_artifact_uri=spill_artifact_uri,
+        )
+
+    def list_namespace_keys(
+        self,
+        namespace: IdentifierStr,
+        *,
+        limit: BoundedKeyPageLimit = 100,
+    ) -> tuple[IdentifierStr, ...]:
+        return self._ctx[0].list_namespace_keys(namespace, limit=limit)
 
 
 async def _invoke_async_bound[T](
@@ -262,7 +329,7 @@ async def _assert_pocketcasts_readonly_ingest(state_store: OperationalStatePort)
         )
 
         report = await pc_conn.ingest_with_quarantine(limit=25)
-        assert recorded_sleeps == [60_000]
+        assert recorded_sleeps == [100]
         assert len(report.validated_envelopes) == 1
         assert len(report.quarantined_items) == 1
         ep_rec = PocketCastsEpisodeRecord.from_core_event(report.validated_envelopes[0].core_event)
@@ -565,11 +632,109 @@ async def _assert_pocketcasts_retry_exhaustion_and_byte_cap(
             await pc_conn.ingest_batch(limit=5)
 
 
+def _assert_inv010_rfc9110_retry_after_cases() -> None:
+    assert compute_pocketcasts_retry_delay_ms("9" * 6_000, attempt=1, base_backoff_ms=250) == 60_000
+    assert compute_pocketcasts_retry_delay_ms("0" * 6_000, attempt=1, base_backoff_ms=250) == 100
+    assert (
+        compute_pocketcasts_retry_delay_ms(("0" * 5_000) + "7", attempt=1, base_backoff_ms=250)
+        == 7_000
+    )
+    assert compute_pocketcasts_retry_delay_ms(" 15 ", attempt=1, base_backoff_ms=250) == 15_000
+    for non_rfc_token in ("1_0", "nan", "Infinity", "inf", "+inf", "-inf", "-5", "1.5", "\u0662"):
+        assert (
+            compute_pocketcasts_retry_delay_ms(non_rfc_token, attempt=2, base_backoff_ms=250) == 500
+        )
+
+
+async def test_inv010_pocketcasts_rfc9110_retry_after_and_staged_watermarks(
+    tmp_path: Path,
+) -> None:
+    """Retry-After enforces RFC 9110 digits and ingest stages CAS commits after full batch."""
+    _assert_inv010_rfc9110_retry_after_cases()
+
+    base_store = LocalSqliteStateStore(ContainedPath.from_parts(tmp_path, "pc_staged.db"))
+    counters: dict[str, int] = {"fail_on_get": 2}
+    faulty_store = _FaultyWatermarkStore(base_store, counters)
+    vault = _HermeticVaultProvider({"env://POCKETCASTS_BEARER_REF": "pc-session-val-03"})
+    batch_payload = {
+        "episodes": [
+            {
+                "uuid": "ep-stage-01",
+                "podcastUuid": "pod-01",
+                "title": "First Staged Episode",
+                "playingStatus": "in_progress",
+                "playedUpTo": 120,
+            },
+            {
+                "uuid": "ep-stage-02",
+                "podcastUuid": "pod-01",
+                "title": "Second Staged Episode",
+                "playingStatus": "in_progress",
+                "playedUpTo": 240,
+            },
+        ]
+    }
+
+    def _batch_handler(request: httpx.Request) -> httpx.Response:
+        _ = request
+        return httpx.Response(200, json=batch_payload)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(_batch_handler)) as pc_http:
+        pc_conn = PocketCastsVerticalConnector(
+            PocketCastsConnectorConfig(
+                credential_ref=parse_credential_vault_uri("env://POCKETCASTS_BEARER_REF"),
+            ),
+            state_store=faulty_store,
+            secret_provider=vault,
+            http_client=pc_http,
+        )
+        with pytest.raises(OSError, match="simulated mid-batch state read failure"):
+            await pc_conn.ingest_with_quarantine(limit=10)
+        assert counters.get("puts", 0) == 0
+
+        counters["fail_on_get"] = 0
+        recovered = await pc_conn.ingest_with_quarantine(limit=10)
+        assert len(recovered.validated_envelopes) == 2
+
+        ep1_key = f"pc_ep_{compute_sha256_hex(b'ep-stage-01')[:24]}"
+        existing_ep1 = base_store.get_state("meridian_pocketcasts_episode_watermarks", ep1_key)
+        assert existing_ep1 is not None
+        base_store.put_state_cas(
+            "meridian_pocketcasts_episode_watermarks",
+            ep1_key,
+            b"{corrupt-watermark-json",
+            expected_version=existing_ep1.version,
+            updated_at_epoch_ms=1,
+        )
+        corrupt_recovery = await pc_conn.ingest_with_quarantine(limit=10)
+        assert len(corrupt_recovery.validated_envelopes) == 1
+        rehydrated = PocketCastsEpisodeRecord.from_core_event(
+            corrupt_recovery.validated_envelopes[0].core_event
+        )
+        assert rehydrated.episode_uuid == "ep-stage-01"
+        assert await pc_conn.ingest_batch(limit=10) == ()
+
+
 @given(
     keyword=st.sampled_from(("DOCTYPE", "doctype", "DoCtYpE", "ENTITY", "entity", "eNtItY")),
     leading_ws=st.sampled_from(("", " ", "  ", "\t")),
     retry_header=st.sampled_from(
-        (None, "", "bad", "-inf", "inf", "+inf", "Infinity", "999999", "-5", "0", "nan", "1.5")
+        (
+            None,
+            "",
+            "bad",
+            "1_0",
+            "-inf",
+            "inf",
+            "+inf",
+            "Infinity",
+            "999999",
+            "15",
+            "-5",
+            "0",
+            "nan",
+            "1.5",
+        )
     ),
 )
 def test_hypothesis_xxe_declaration_rejection_and_retry_after_clamping(
@@ -584,5 +749,5 @@ def test_hypothesis_xxe_declaration_rejection_and_retry_after_clamping(
 
     delay_ms = compute_pocketcasts_retry_delay_ms(retry_header, attempt=1, base_backoff_ms=250)
     assert 100 <= delay_ms <= 60_000
-    if retry_header in {"inf", "+inf", "Infinity", "999999"}:
-        assert delay_ms == 60_000
+    expected_by_hdr: dict[str | None, int] = {"999999": 60_000, "15": 15_000, "0": 100}
+    assert delay_ms == expected_by_hdr.get(retry_header, 250)

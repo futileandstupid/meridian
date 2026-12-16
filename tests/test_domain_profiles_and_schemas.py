@@ -1,4 +1,4 @@
-"""Unit and Hypothesis property tests for ``meridian.domain.schemas`` (INV-001..INV-003)."""
+"""Unit and Hypothesis property tests for ``meridian.domain.schemas`` (INV-001..INV-003, 009)."""
 
 import ast
 from pathlib import Path
@@ -443,6 +443,95 @@ def test_negative_closure_and_envelope_projection_guards() -> None:
             domain_records=(finding,),
             rubric_audit=audit,
         )
+
+
+def _assert_inv009_rubric_count_guards() -> None:
+    passed_crit = DomainRubricCriterionResult(
+        criterion_id="RUB-01",
+        passed=True,
+        detail="Criterion claimed pass.",
+    )
+    for bad_supported, bad_refuted, bad_artifacts in (
+        (0, 0, 1),
+        (1, 0, 0),
+        (1, 1, 1),
+    ):
+        with pytest.raises(ValidationError):
+            DomainRubricAuditReport(
+                profile_id="software_advisory",
+                passed=True,
+                supported_claim_count=bad_supported,
+                refuted_claim_count=bad_refuted,
+                distinct_artifact_count=bad_artifacts,
+                criterion_results=(passed_crit,),
+            )
+
+    failed_other = DomainRubricCriterionResult(
+        criterion_id="RUB-02",
+        passed=False,
+        detail="Missing keyword.",
+    )
+    with pytest.raises(ValidationError):
+        DomainRubricAuditReport(
+            profile_id="software_advisory",
+            passed=False,
+            supported_claim_count=1,
+            refuted_claim_count=1,
+            distinct_artifact_count=1,
+            criterion_results=(passed_crit, failed_other),
+        )
+
+    tolerant_crit = DomainRubricCriterionResult(
+        criterion_id="RUB-TOL",
+        passed=True,
+        detail="Refutations explicitly permitted.",
+        require_zero_refuted_claims=False,
+    )
+    tolerant_audit = DomainRubricAuditReport(
+        profile_id="software_advisory",
+        passed=True,
+        supported_claim_count=2,
+        refuted_claim_count=1,
+        distinct_artifact_count=1,
+        criterion_results=(tolerant_crit,),
+    )
+    assert tolerant_audit.passed is True
+
+
+def test_inv009_allowlist_whitespace_and_rubric_count_consistency() -> None:
+    """Allowlist entries reject padding whitespace and passed rubrics enforce claim counts."""
+    _dossier, span = _build_fixture_dossier()
+    criterion = _build_default_criterion()
+    for padded_connectors, padded_caps, padded_crit_id in (
+        (("feeds ",), ("feeds_fetch_items",), "RUB-01"),
+        ((" feeds",), ("feeds_fetch_items",), "RUB-01"),
+        (("feeds",), ("feeds_fetch_items\t",), "RUB-01"),
+        (("feeds",), ("feeds_fetch_items",), " RUB-01"),
+    ):
+        bad_crit = criterion.model_copy(update={"criterion_id": padded_crit_id})
+        with pytest.raises(ValidationError):
+            DomainResearchProfile(
+                profile_id="padded_profile",
+                kind=DomainProfileKind.SOFTWARE_ADVISORY,
+                title="Padded Allowlist Profile",
+                description="Leading/trailing whitespace must be rejected.",
+                session_ceiling=MutationPosture.READ_ONLY,
+                allowed_connector_ids=padded_connectors,
+                allowed_capability_names=padded_caps,
+                rubric_criteria=(bad_crit,),
+            )
+
+    with pytest.raises(ValidationError):
+        CrossContextKnowledgeNote(
+            note_id="NOTE-PAD",
+            claim_id="CLM-01",
+            title="Padded Context Source",
+            synthesis_body="Body text.",
+            context_sources=("firefox ",),
+            provenance_spans=(span,),
+        )
+
+    _assert_inv009_rubric_count_guards()
 
 
 @given(

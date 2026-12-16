@@ -1,4 +1,4 @@
-"""Frozen Pydantic v2 domain research profile, rubric, and typed output schemas (INV-003)."""
+"""Frozen Pydantic v2 domain research profile, rubric, and typed output schemas (INV-003, 009)."""
 
 from collections.abc import Mapping, Sequence
 from enum import StrEnum
@@ -96,6 +96,30 @@ class DomainRubricCriterionResult(BaseModel):
     criterion_id: IdentifierStr
     passed: bool
     detail: ShortText
+    require_zero_refuted_claims: bool = True
+
+
+def _assert_rubric_report_count_consistency(report: DomainRubricAuditReport) -> None:
+    if report.passed and report.supported_claim_count < 1:
+        msg = (
+            "DomainRubricAuditReport.passed=True requires supported_claim_count >= 1 "
+            f"(got {report.supported_claim_count}) (INV-009)."
+        )
+        raise ValueError(msg)
+    if report.passed and report.distinct_artifact_count < 1:
+        msg = (
+            "DomainRubricAuditReport.passed=True requires distinct_artifact_count >= 1 "
+            f"(got {report.distinct_artifact_count}) (INV-009)."
+        )
+        raise ValueError(msg)
+    if report.refuted_claim_count > 0 and any(
+        item.passed and item.require_zero_refuted_claims for item in report.criterion_results
+    ):
+        msg = (
+            f"DomainRubricAuditReport with refuted_claim_count={report.refuted_claim_count} "
+            "cannot mark a zero-refutation criterion as passed (INV-009)."
+        )
+        raise ValueError(msg)
 
 
 class DomainRubricAuditReport(BaseModel):
@@ -123,6 +147,7 @@ class DomainRubricAuditReport(BaseModel):
                 f"(expected {expected_pass})."
             )
             raise ValueError(msg)
+        _assert_rubric_report_count_consistency(self)
         return self
 
 
@@ -130,6 +155,12 @@ def _require_unique_non_blank(values: Sequence[str], field_label: str) -> None:
     cleaned = [val.strip() for val in values]
     if any(not item for item in cleaned):
         msg = f"DomainResearchProfile '{field_label}' cannot contain blank entries."
+        raise ValueError(msg)
+    if any(entry != stripped for entry, stripped in zip(values, cleaned, strict=True)):
+        msg = (
+            f"DomainResearchProfile '{field_label}' cannot contain leading or trailing "
+            "whitespace (INV-009)."
+        )
         raise ValueError(msg)
     if len(set(cleaned)) != len(cleaned):
         msg = f"DomainResearchProfile '{field_label}' contains duplicate entries."

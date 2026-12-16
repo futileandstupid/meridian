@@ -1565,13 +1565,6 @@
       "redline_status": "existing"
     },
     {
-      "riser_id": "meridian/gateway=>riser:network_io:httpx",
-      "room_id": "meridian/gateway",
-      "kind": "network_io",
-      "target_name": "httpx",
-      "redline_status": "existing"
-    },
-    {
       "riser_id": "meridian/profiles=>riser:external_package:alloy",
       "room_id": "meridian/profiles",
       "kind": "external_package",
@@ -1609,5 +1602,5 @@
   ],
   "invariant_pins": [],
   "redlines": [],
-  "netlist_digest": "sha256:dc2b46e7ee7a932d2529c8a6fcb01bec7db6b29d955d54854aeef2a1a3fa2775"
+  "netlist_digest": "sha256:b83cc954c7628e6eeccb2ff05e416672f1294abc8dd8886195022d97295c3191"
 }

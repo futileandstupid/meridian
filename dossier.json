@@ -1912,13 +1912,6 @@
         "redline_status": "existing"
       },
       {
-        "riser_id": "meridian/gateway=>riser:network_io:httpx",
-        "room_id": "meridian/gateway",
-        "kind": "network_io",
-        "target_name": "httpx",
-        "redline_status": "existing"
-      },
-      {
         "riser_id": "meridian/profiles=>riser:external_package:alloy",
         "room_id": "meridian/profiles",
         "kind": "external_package",
@@ -1956,7 +1949,7 @@
     ],
     "invariant_pins": [],
     "redlines": [],
-    "netlist_digest": "sha256:dc2b46e7ee7a932d2529c8a6fcb01bec7db6b29d955d54854aeef2a1a3fa2775"
+    "netlist_digest": "sha256:b83cc954c7628e6eeccb2ff05e416672f1294abc8dd8886195022d97295c3191"
   },
   "inspection_report": {
     "permit_id": "PERMIT-MERIDIAN-V010",
@@ -2267,10 +2260,10 @@
       "JBC-VRF-006"
     ],
     "exercised_variance_ids": [],
-    "artifact_digest": "a483a2cbcb3e16f4ed858ee075a774441a725bcdb24bebf69bbb7c5a708c7a3f",
-    "blueprint_netlist_digest": "sha256:dc2b46e7ee7a932d2529c8a6fcb01bec7db6b29d955d54854aeef2a1a3fa2775",
-    "smt_proof_digest": "sha256:c7987fe4d62fe93987aa7800d4e005e765f5e989ebb57a4b5338e768f0d0c9ec",
+    "artifact_digest": "50a1ec0516643ab3aeb012d8c790fc0f725958943f8d71f67c8495d2d287cd79",
+    "blueprint_netlist_digest": "sha256:b83cc954c7628e6eeccb2ff05e416672f1294abc8dd8886195022d97295c3191",
+    "smt_proof_digest": "sha256:f32bf872837c70c64ac571156d0846b284d19f97c0e20ff325787942fb0330ed",
     "proved_deductive_count": 5,
-    "inspector_seal": "sha256:58c070c91c35964c92ca07c3ade58bfbf40205a0e34fbf4a0631bcda8f05d210"
+    "inspector_seal": "sha256:6a5ce8696f40b53fc386ab20054427acabd955a05320c710f9b180b65414350b"
   }
 }

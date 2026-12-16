@@ -4,16 +4,16 @@ import argparse
 import asyncio
 import concurrent.futures
 import io
+import math
 import sys
 from collections.abc import Callable, Coroutine, Sequence
 from pathlib import Path
 from typing import Annotated, Final
 
-import httpx
 from augur.connectors import CapacitiesConnectorConfig
 from augur.domain import ConnectorPort, MutationPosture
 from augur.kernel import HybridWebSearchAdapter
-from bedrock.domain import CasConflictError, parse_credential_vault_uri
+from bedrock.domain import parse_credential_vault_uri
 from bedrock.index import LanceHybridIndex
 from bedrock.local import LocalCasArtifactLake, LocalSqliteStateStore
 from jezz.agents.providers import GuardedProviderModel
@@ -27,7 +27,7 @@ from jezz.guards import (
 )
 from jezz.secrets import GuardedSecretProvider
 from mcp.server.mcpserver import MCPServer
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field
 
 from meridian.connectors import GuardedAsyncHttpClient, GuardedStateStore
 from meridian.gateway.mcp_server import (
@@ -103,6 +103,13 @@ def _run_coro_sync[T](
     *,
     timeout_sec: float = _CLI_CORO_TIMEOUT_SEC,
 ) -> T:
+    if isinstance(timeout_sec, bool) or not math.isfinite(timeout_sec) or timeout_sec <= 0.0:
+        coro.close()
+        msg = (
+            f"Meridian CLI coroutine timeout_sec must be finite and > 0.0 "
+            f"(got {timeout_sec!r}) (INV-012)."
+        )
+        raise ValueError(msg)
     effective_timeout = min(_CLI_CORO_TIMEOUT_SEC, max(0.001, float(timeout_sec)))
     bounded = _await_with_deadline(coro, effective_timeout)
     try:
@@ -415,6 +422,12 @@ def _dispatch_cli(
     return 0
 
 
+def _map_system_exit_code(exc: SystemExit) -> CliExitCode:
+    if exc.code is None or (not isinstance(exc.code, bool) and exc.code == 0):
+        return 0
+    return 2
+
+
 @jezz_callable
 def run_meridian_cli(
     argv: CliArgvSeq,
@@ -430,24 +443,15 @@ def run_meridian_cli(
     try:
         args = parser.parse_args(list(argv))
     except SystemExit as exc:
-        code = exc.code if isinstance(exc.code, int) else 2
-        return 0 if code == 0 else 2
+        return _map_system_exit_code(exc)
 
     try:
         rc = _dispatch_cli(args, root, deps, stdout)
-    except (
-        FileNotFoundError,
-        ImportError,
-        ValidationError,
-        ValueError,
-        TypeError,
-        OSError,
-        TimeoutError,
-        RuntimeError,
-        CasConflictError,
-        httpx.HTTPError,
-    ) as exc:
-        _emit(stderr, f"meridian error: {exc}")
+    except SystemExit as exc:
+        return _map_system_exit_code(exc)
+    except Exception as exc:
+        detail = str(exc).strip() or type(exc).__name__
+        _emit(stderr, f"meridian error: {detail}")
         return 1
     return 0 if rc == 0 else 1
 
