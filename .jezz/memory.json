@@ -21,6 +21,20 @@
         "test_admits_profile_capability_rank_requires_allowlist_and_ceiling",
         "test_domain_research_profile_invariants_and_typed_outputs"
       ]
+    },
+    {
+      "mandate_id": "MND-MERIDIAN-02-CONNECTORS",
+      "title": "Slice 2 — RSS/Atom/JSONFeed and PocketCasts Read-Only Vertical Connectors",
+      "artifact_digest": "8959b32cb49275e6de5ccf0ff36e68a662cdc8ad692a2f670653514ac359238f",
+      "invariants": [
+        "INV-004 (meridian.connectors.feeds.FeedVerticalConnector): FeedVerticalConnector rejects XML payloads containing DOCTYPE or ENTITY declarations prior to parsing, enforces global-IP SSRF checks and streamed 512 KiB caps, sanitizes item URLs, and exposes strictly READ_ONLY (rank == 0) capabilities.",
+        "INV-005 (meridian.connectors.pocketcasts.PocketCastsVerticalConnector): PocketCastsVerticalConnector enforces READ_ONLY posture, host-resolved CredentialVaultUriRef bearer auth, clamped backoff/timeouts, strict non-null JSON extraction, and Alloy Tier-1 airlock normalization with zero upstream edits to augur or bedrock."
+      ],
+      "contract_symbols": [
+        "meridian.connectors.feeds.FeedVerticalConnector",
+        "meridian.connectors.pocketcasts.PocketCastsVerticalConnector",
+        "test_feed_xxe_ssrf_and_pocketcasts_readonly_ingest"
+      ]
     }
   ],
   "architectural_notes": [],

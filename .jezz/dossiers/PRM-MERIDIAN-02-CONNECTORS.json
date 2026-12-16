@@ -1,0 +1,12 @@
+{
+  "permit_id": "PRM-MERIDIAN-02-CONNECTORS",
+  "mandate_id": "MND-MERIDIAN-02-CONNECTORS",
+  "head_sha": "e40a460eab182fe56feba6eb89f64395813c6186",
+  "red_attestation_digest": "sha256:559dcc309ccbc5169cb47132386b0fba097cdddfef21c2d15e8ed428bf299031",
+  "green_test_digest": "sha256:60bfab32be271bb698c2d74b96e139e5373877719d060a45b95dbe72ac55e4ec",
+  "artifact_digest": "sha256:8959b32cb49275e6de5ccf0ff36e68a662cdc8ad692a2f670653514ac359238f",
+  "dossier_relpath": ".jezz/dossiers/PRM-MERIDIAN-02-CONNECTORS.json",
+  "contract_obligations_checked": 5,
+  "sealed_at_iso": "2026-12-16T18:22:43Z",
+  "receipt_seal": "sha256:b55caa5a54fa190c7ebd7641ce124018eda16379a99601b9fc3aa4e1d0ef913a"
+}

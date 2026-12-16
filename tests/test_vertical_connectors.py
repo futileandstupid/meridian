@@ -1,0 +1,588 @@
+"""Unit and Hypothesis property tests for ``meridian.connectors`` (INV-004..INV-005)."""
+
+import asyncio
+import codecs
+import inspect
+import socket
+from collections.abc import Callable
+from pathlib import Path
+
+import httpx
+import pytest
+from augur.domain import ConnectorPort, MutationPosture
+from augur.sandbox.monty_firewall import build_posture_scoped_toolset
+from bedrock.domain import OperationalStatePort, parse_credential_vault_uri
+from bedrock.local import LocalSqliteStateStore
+from hypothesis import given
+from hypothesis import strategies as st
+from jezz.guards import BudgetExceededError, ContainedPath, ShortText
+from jezz.secrets import DEFAULT_AGENT_REASON
+from pydantic import SecretStr
+
+from meridian.connectors import (
+    FeedConnectorConfig,
+    FeedEntryCoreRecord,
+    FeedFormatKind,
+    FeedLookupResult,
+    FeedVerticalConnector,
+    PocketCastsConnectorConfig,
+    PocketCastsEpisodeFilter,
+    PocketCastsEpisodeRecord,
+    PocketCastsVerticalConnector,
+    assert_xml_free_of_doctype_and_entities,
+    compute_pocketcasts_retry_delay_ms,
+    parse_feed_payload,
+    validate_public_feed_url,
+)
+
+_RSS_SAMPLE_XML: bytes = (
+    b'<?xml version="1.0" encoding="UTF-8"?>'
+    b"<rss version='2.0'><channel><title>Systems Security Feed</title>"
+    b"<item><guid>rss-item-1</guid><title>Rust Memory Safety Advisory</title>"
+    b"<link>https://blog.example.com/posts/rust-advisory?utm_source=rss&amp;token=dropme#top</link>"
+    b"<description>Upgrade crate before 2.0 release.</description>"
+    b"<pubDate>2026-12-16T01:00:00.000Z</pubDate></item></channel></rss>"
+)
+
+_ATOM_SAMPLE_XML: bytes = (
+    b'<?xml version="1.0" encoding="UTF-8"?>'
+    b"<feed xmlns='http://www.w3.org/2005/Atom'><title>Kernel Engineering Notes</title>"
+    b"<entry><id>atom-entry-1</id><title>Zero-Copy Ring Buffers</title>"
+    b"<link rel='alternate' href='https://notes.example.com/ring-buffers?fbclid=xyz#sec1'/>"
+    b"<summary>Bounded DMA descriptor ring analysis.</summary>"
+    b"<updated>2026-12-16T02:00:00.000Z</updated></entry></feed>"
+)
+
+_JSON_FEED_SAMPLE: bytes = (
+    b'{"version": "https://jsonfeed.org/version/1.1", "title": "JSON Security Bulletin",'
+    b' "items": ['
+    b'{"id": "jf-1", "title": "JSONFeed Release Notes",'
+    b' "url": "https://json.example.com/item/1?apikey=abc123",'
+    b' "summary": null, "content_text": "Strict non-null extraction verified.",'
+    b' "date_published": "2026-12-16T03:00:00.000Z"},'
+    b'{"id": null, "title": null, "url": "https://json.example.com/ignored"}'
+    b"]}"
+)
+
+
+class _HermeticVaultProvider:
+    """Hermetic SecretProviderPort test double with LCOM4 == 1 shared state."""
+
+    def __init__(self, entries: dict[str, str]) -> None:
+        self._entries: dict[str, str] = dict(entries)
+
+    def resolve_uri(
+        self,
+        ref_uri: ShortText,
+        /,
+        *,
+        reason: ShortText = DEFAULT_AGENT_REASON,
+    ) -> SecretStr:
+        _ = reason
+        if ref_uri not in self._entries:
+            msg = f"Unregistered test vault URI '{ref_uri}'."
+            raise KeyError(msg)
+        return SecretStr(self._entries[ref_uri])
+
+    def recorded_uris(self) -> tuple[str, ...]:
+        return tuple(sorted(self._entries))
+
+
+async def _invoke_async_bound[T](
+    handler: Callable[..., object],
+    expected_type: type[T],
+    **kwargs: object,
+) -> T:
+    raw = handler(**kwargs)
+    assert inspect.isawaitable(raw)
+    resolved: object = await raw
+    assert isinstance(resolved, expected_type)
+    return resolved
+
+
+def _dispatch_feed_special_routes(path: str) -> httpx.Response | None:
+    if path == "/hop-to-atom":
+        return httpx.Response(301, headers={"Location": "https://feeds.example.com/atom.xml"})
+    if path == "/redirect-empty":
+        return httpx.Response(302, headers={})
+    if path == "/redirect-loop":
+        return httpx.Response(302, headers={"Location": "https://feeds.example.com/redirect-loop"})
+    if path == "/redirect-to-loopback":
+        return httpx.Response(302, headers={"Location": "http://127.0.0.1/internal.xml"})
+    if path == "/oversized.xml":
+        return httpx.Response(
+            200,
+            content=b"<rss>" + (b"a" * 530_000) + b"</rss>",
+            headers={"Content-Type": "application/rss+xml"},
+        )
+    return None
+
+
+def _build_feed_mock_transport(poll_counts: dict[str, int]) -> httpx.MockTransport:
+    def _handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path == "/rss.xml":
+            poll_counts["rss"] = poll_counts.get("rss", 0) + 1
+            if request.headers.get("If-None-Match") == '"etag-rss-v1"':
+                return httpx.Response(304)
+            return httpx.Response(
+                200,
+                content=_RSS_SAMPLE_XML,
+                headers={"Content-Type": "application/rss+xml", "ETag": '"etag-rss-v1"'},
+            )
+        if path == "/atom.xml":
+            return httpx.Response(
+                200,
+                content=_ATOM_SAMPLE_XML,
+                headers={"Content-Type": "application/atom+xml"},
+            )
+        if path == "/feed.json":
+            return httpx.Response(
+                200,
+                content=_JSON_FEED_SAMPLE,
+                headers={"Content-Type": "application/feed+json"},
+            )
+        special = _dispatch_feed_special_routes(path)
+        return special if special is not None else httpx.Response(404)
+
+    return httpx.MockTransport(_handler)
+
+
+def _build_pocketcasts_mock_transport(pc_attempts: dict[str, int]) -> httpx.MockTransport:
+    episodes_payload = {
+        "episodes": [
+            {
+                "uuid": "ep-valid-01",
+                "podcastUuid": "pod-01",
+                "podcastTitle": "Distributed Systems Hour",
+                "title": "Consensus Under Partition",
+                "playingStatus": "in_progress",
+                "playedUpTo": 420,
+                "url": "https://podcast.example.com/ep/1?token=redactme",
+                "published": "2026-12-16T04:00:00Z",
+            },
+            {
+                "uuid": None,
+                "podcastUuid": "pod-01",
+                "podcastTitle": None,
+                "title": None,
+                "playingStatus": "UNMODELED_DRIFT_ENUM",
+                "playedUpTo": -99,
+            },
+        ]
+    }
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        assert request.method == "GET"
+        assert request.headers.get("Authorization") == "Bearer pc-session-val-01"
+        if request.url.path == "/user/podcast/list":
+            return httpx.Response(
+                200,
+                json={
+                    "podcasts": [
+                        {
+                            "uuid": "pod-01",
+                            "title": "Distributed Systems Hour",
+                            "url": "https://podcast.example.com/dsh?utm_source=pc",
+                        },
+                        {"uuid": None, "title": None},
+                        "non-dict-podcast",
+                    ]
+                },
+            )
+        if request.url.path == "/user/episode/in_progress":
+            pc_attempts["in_progress"] = pc_attempts.get("in_progress", 0) + 1
+            if pc_attempts["in_progress"] == 1:
+                return httpx.Response(429, headers={"Retry-After": "inf"})
+            return httpx.Response(200, json=episodes_payload)
+        if request.url.path == "/user/episode/starred":
+            return httpx.Response(
+                200,
+                json={
+                    "episodes": [
+                        {
+                            "uuid": "ep-star-01",
+                            "podcastUuid": "pod-01",
+                            "title": "Starred Consensus Episode",
+                            "playingStatus": 2,
+                            "playedUpTo": None,
+                            "url": "javascript:alert(1)",
+                        },
+                        {
+                            "uuid": "ep-bad-num",
+                            "podcastUuid": "pod-01",
+                            "title": "Bad Numeric Status",
+                            "playingStatus": 99,
+                        },
+                    ]
+                },
+            )
+        if request.url.path == "/user/episode/history":
+            return httpx.Response(200, json={"episodes": []})
+        return httpx.Response(404)
+
+    return httpx.MockTransport(_handler)
+
+
+async def _assert_pocketcasts_readonly_ingest(state_store: OperationalStatePort) -> None:
+    recorded_sleeps: list[int] = []
+
+    async def _record_sleep(ms: int) -> None:
+        recorded_sleeps.append(ms)
+
+    pc_attempts: dict[str, int] = {}
+    vault = _HermeticVaultProvider({"env://POCKETCASTS_BEARER_REF": "pc-session-val-01"})
+    assert vault.recorded_uris() == ("env://POCKETCASTS_BEARER_REF",)
+
+    async with httpx.AsyncClient(
+        transport=_build_pocketcasts_mock_transport(pc_attempts)
+    ) as pc_http:
+        pc_cfg = PocketCastsConnectorConfig.from_unclamped(
+            credential_ref=parse_credential_vault_uri("env://POCKETCASTS_BEARER_REF"),
+            timeout_sec=0,
+            item_limit=25,
+            base_backoff_ms=10,
+        )
+        assert pc_cfg.timeout_sec == 1
+        assert pc_cfg.base_backoff_ms == 100
+
+        pc_conn = PocketCastsVerticalConnector(
+            pc_cfg,
+            state_store=state_store,
+            secret_provider=vault,
+            http_client=pc_http,
+            sleep_ms_fn=_record_sleep,
+        )
+        assert pc_conn.connector_id == "pocketcasts"
+        assert isinstance(pc_conn, ConnectorPort)
+        assert all(s.posture_rank == 0 for s in pc_conn.capability_specs())
+        _ = build_posture_scoped_toolset(
+            pc_conn.bind_capabilities(),
+            session_ceiling=MutationPosture.READ_ONLY,
+        )
+
+        report = await pc_conn.ingest_with_quarantine(limit=25)
+        assert recorded_sleeps == [60_000]
+        assert len(report.validated_envelopes) == 1
+        assert len(report.quarantined_items) == 1
+        ep_rec = PocketCastsEpisodeRecord.from_core_event(report.validated_envelopes[0].core_event)
+        assert ep_rec.episode_url == "https://podcast.example.com/ep/1"
+        assert await pc_conn.ingest_batch(limit=25) == ()
+
+        starred_report = await pc_conn.ingest_with_quarantine(
+            limit=25,
+            filter_mode=PocketCastsEpisodeFilter.STARRED,
+        )
+        assert len(starred_report.validated_envelopes) == 1
+        assert len(starred_report.quarantined_items) == 1
+
+        pc_bound = {b.spec.name: b.handler for b in pc_conn.bind_capabilities()}
+        subs = await _invoke_async_bound(
+            pc_bound["pocketcasts_list_subscriptions"],
+            dict,
+            limit=10,
+        )
+        eps = await _invoke_async_bound(
+            pc_bound["pocketcasts_list_episodes"],
+            dict,
+            filter_mode=PocketCastsEpisodeFilter.IN_PROGRESS,
+            limit=10,
+        )
+        hist = await _invoke_async_bound(
+            pc_bound["pocketcasts_list_episodes"],
+            dict,
+            filter_mode=PocketCastsEpisodeFilter.HISTORY,
+            limit=10,
+        )
+        assert subs["count"] == 1
+        assert eps["count"] == 1
+        assert hist["count"] == 0
+
+
+async def test_feed_xxe_ssrf_and_pocketcasts_readonly_ingest(tmp_path: Path) -> None:
+    """FeedVerticalConnector blocks XXE/SSRF/oversize and PocketCasts isolates drift."""
+    state_store = LocalSqliteStateStore(ContainedPath.from_parts(tmp_path, "vertical_state.db"))
+    xxe_payload = (
+        b'<?xml version="1.0"?><!DOCTYPE foo [<!ENTITY xxe SYSTEM "file:///etc/passwd">]>'
+        b"<rss><channel></channel></rss>"
+    )
+    with pytest.raises(ValueError, match="DOCTYPE"):
+        parse_feed_payload(xxe_payload, feed_url="https://blog.example.com/rss.xml")
+
+    for forbidden_url in (
+        "http://127.0.0.1/feed.xml",
+        "http://10.1.2.3/feed.xml",
+        "http://169.254.169.254/latest/meta-data",
+        "http://localhost/feed.xml",
+        "http://0x7f000001/feed.xml",
+        "http://[::ffff:127.0.0.1]/feed.xml",
+        "http://[2002:7f00:0001::1]/feed.xml",
+    ):
+        with pytest.raises(ValueError, match=r"non-global|non-public|Refusing|obfuscated"):
+            await validate_public_feed_url(forbidden_url, require_resolvable_dns=False)
+
+    assert (
+        await validate_public_feed_url(
+            "https://93.184.216.34/feed.xml",
+            require_resolvable_dns=False,
+        )
+        == "https://93.184.216.34/feed.xml"
+    )
+
+    poll_counts: dict[str, int] = {}
+    async with httpx.AsyncClient(transport=_build_feed_mock_transport(poll_counts)) as feed_http:
+        feed_cfg = FeedConnectorConfig.from_unclamped(
+            feed_urls=(
+                "https://feeds.example.com/rss.xml?utm_medium=feed",
+                "https://feeds.example.com/atom.xml",
+                "https://feeds.example.com/feed.json",
+            ),
+            timeout_sec=99,
+            item_limit_per_feed=500,
+        )
+        feed_conn = FeedVerticalConnector(feed_cfg, state_store=state_store, http_client=feed_http)
+        assert feed_conn.connector_id == "feeds"
+        assert isinstance(feed_conn, ConnectorPort)
+        assert all(s.posture == MutationPosture.READ_ONLY for s in feed_conn.capability_specs())
+
+        first_batch = await feed_conn.ingest_batch(limit=20)
+        assert len(first_batch) == 3
+        by_fmt = {
+            FeedEntryCoreRecord.from_core_event(e.core_event).feed_format: (
+                FeedEntryCoreRecord.from_core_event(e.core_event)
+            )
+            for e in first_batch
+        }
+        assert (
+            by_fmt[FeedFormatKind.RSS_20].item_url == "https://blog.example.com/posts/rust-advisory"
+        )
+        assert by_fmt[FeedFormatKind.ATOM_10].item_url == "https://notes.example.com/ring-buffers"
+        assert "None" not in by_fmt[FeedFormatKind.JSON_FEED_11].summary
+
+        assert await feed_conn.ingest_batch(limit=20) == ()
+        assert poll_counts["rss"] == 2
+
+    await _assert_pocketcasts_readonly_ingest(state_store)
+
+
+async def test_feed_plane_b_tools_redirect_ssrf_and_stream_byte_cap(tmp_path: Path) -> None:
+    """FeedVerticalConnector Plane B lookup tools, redirect guards, and 512 KiB cap hold."""
+    state_store = LocalSqliteStateStore(ContainedPath.from_parts(tmp_path, "feed_caps.db"))
+    poll_counts: dict[str, int] = {}
+    async with httpx.AsyncClient(transport=_build_feed_mock_transport(poll_counts)) as feed_http:
+        feed_conn = FeedVerticalConnector(
+            FeedConnectorConfig.from_unclamped(
+                feed_urls=(
+                    "https://feeds.example.com/hop-to-atom",
+                    "https://feeds.example.com/feed.json",
+                ),
+            ),
+            state_store=state_store,
+            http_client=feed_http,
+        )
+        _ = build_posture_scoped_toolset(
+            feed_conn.bind_capabilities(),
+            session_ceiling=MutationPosture.READ_ONLY,
+        )
+        bound = {b.spec.name: b.handler for b in feed_conn.bind_capabilities()}
+        fetched = await _invoke_async_bound(
+            bound["feeds_fetch_items"],
+            FeedLookupResult,
+            feed_url="https://feeds.example.com/feed.json",
+            limit=10,
+        )
+        assert fetched.count == 1
+        searched = await _invoke_async_bound(
+            bound["feeds_search_items"],
+            FeedLookupResult,
+            query="ring buffers",
+            limit=10,
+        )
+        assert searched.count == 1
+
+        for bad_path, pattern in (
+            ("redirect-to-loopback", r"non-global|Refusing"),
+            ("redirect-empty", r"omitted Location"),
+            ("redirect-loop", r"Exceeded maximum redirect hops"),
+        ):
+            bad_conn = FeedVerticalConnector(
+                FeedConnectorConfig.from_unclamped(
+                    feed_urls=(f"https://feeds.example.com/{bad_path}",),
+                ),
+                state_store=state_store,
+                http_client=feed_http,
+            )
+            with pytest.raises(ValueError, match=pattern):
+                await bad_conn.ingest_batch(limit=5)
+
+        huge_conn = FeedVerticalConnector(
+            FeedConnectorConfig.from_unclamped(
+                feed_urls=("https://feeds.example.com/oversized.xml",),
+            ),
+            state_store=state_store,
+            http_client=feed_http,
+        )
+        with pytest.raises(BudgetExceededError):
+            await huge_conn.ingest_batch(limit=5)
+
+
+def test_feed_parser_bom_timestamps_rdf_and_malformed_inputs() -> None:
+    """Feed parser handles UTF-16 BOM, RFC-2822 dates, RDF items, and rejects malformed feeds."""
+    with pytest.raises(ValueError, match="NUL"):
+        assert_xml_free_of_doctype_and_entities("<rss>\x00</rss>")
+
+    rdf_utf16 = codecs.BOM_UTF16_LE + (
+        "<rdf><item><title>RDF Item</title>"
+        "<pubDate>Wed, 16 Dec 2026 05:00:00 GMT</pubDate></item>"
+        "<item><description>Missing guid and title skipped</description></item></rdf>"
+    ).encode("utf-16-le")
+    rdf_items = parse_feed_payload(rdf_utf16, feed_url="https://feeds.example.com/rdf.xml")
+    assert len(rdf_items) == 1
+    assert rdf_items[0].published_at == "2026-12-16T05:00:00.000Z"
+
+    atom_fallback = (
+        b"<feed><entry><id>e1</id>"
+        b"<link rel='enclosure' href='javascript:void(0)'/>"
+        b"<link rel='related'>https://notes.example.com/rel</link>"
+        b"<updated>not-a-valid-date</updated></entry></feed>"
+    )
+    atom_items = parse_feed_payload(atom_fallback, feed_url="https://notes.example.com/atom.xml")
+    assert len(atom_items) == 1
+    assert atom_items[0].item_url == "https://notes.example.com/atom.xml"
+
+    for invalid_payload in (
+        b"<rss><channel><unclosed>",
+        b"<html><body>not a feed</body></html>",
+        b"{malformed json",
+        b'["not-an-object"]',
+        b'{"version": "1.1"}',
+    ):
+        with pytest.raises(ValueError):
+            parse_feed_payload(invalid_payload, feed_url="https://feeds.example.com/bad")
+
+    jf_items = parse_feed_payload(
+        b'{"items": ["skip-str", {"id": "ok-1", "title": "Valid"}]}',
+        feed_url="https://feeds.example.com/jf.json",
+        item_limit=1,
+    )
+    assert len(jf_items) == 1
+
+
+async def test_dns_loop_getaddrinfo_ssrf_and_pocketcasts_error_paths(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Async getaddrinfo blocks DNS rebinding/failures and PocketCasts enforces caps/retries."""
+    loop = asyncio.get_running_loop()
+    dns_mode = {"state": "private"}
+
+    async def _fake_getaddrinfo(
+        host: str | bytes | None,
+        port: str | int | None,
+        *,
+        family: int = 0,
+        type: int = 0,
+        proto: int = 0,
+        flags: int = 0,
+    ) -> list[
+        tuple[
+            socket.AddressFamily,
+            socket.SocketKind,
+            int,
+            str,
+            tuple[str, int] | tuple[str, int, int, int],
+        ]
+    ]:
+        _ = (host, port, family, type, proto, flags)
+        if dns_mode["state"] == "oserror":
+            raise socket.gaierror("nxdomain")
+        if dns_mode["state"] == "empty":
+            return []
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("10.0.0.42", 443))]
+
+    monkeypatch.setattr(loop, "getaddrinfo", _fake_getaddrinfo)
+    with pytest.raises(ValueError, match="non-global"):
+        await validate_public_feed_url("https://rebind.example.com/feed.xml")
+    dns_mode["state"] = "empty"
+    with pytest.raises(ValueError, match="zero addresses"):
+        await validate_public_feed_url("https://empty.example.com/feed.xml")
+    dns_mode["state"] = "oserror"
+    with pytest.raises(ValueError, match="DNS resolution failed"):
+        await validate_public_feed_url("https://nx.example.com/feed.xml")
+
+    state_store = LocalSqliteStateStore(ContainedPath.from_parts(tmp_path, "pc_https.db"))
+    vault = _HermeticVaultProvider({"env://POCKETCASTS_BEARER_REF": "pc-session-val-02"})
+    insecure_cfg = PocketCastsConnectorConfig(
+        credential_ref=parse_credential_vault_uri("env://POCKETCASTS_BEARER_REF"),
+        base_url="http://api.pocketcasts.com",
+    )
+    pc_conn = PocketCastsVerticalConnector(
+        insecure_cfg,
+        state_store=state_store,
+        secret_provider=vault,
+    )
+    with pytest.raises(ValueError, match="https://"):
+        await pc_conn.ingest_batch(limit=5)
+
+    await _assert_pocketcasts_retry_exhaustion_and_byte_cap(state_store, vault)
+
+
+async def _assert_pocketcasts_retry_exhaustion_and_byte_cap(
+    state_store: OperationalStatePort,
+    vault: _HermeticVaultProvider,
+) -> None:
+    mode = {"kind": "503"}
+
+    def _err_handler(request: httpx.Request) -> httpx.Response:
+        _ = request
+        if mode["kind"] == "503":
+            return httpx.Response(503, headers={"Retry-After": "not-a-number"})
+        if mode["kind"] == "oversize":
+            return httpx.Response(200, content=b"{" + (b"x" * 60_000))
+        return httpx.Response(200, content=b"[1, 2, 3]")
+
+    async def _noop_sleep(ms: int) -> None:
+        assert ms >= 100
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(_err_handler)) as err_http:
+        pc_conn = PocketCastsVerticalConnector(
+            PocketCastsConnectorConfig(
+                credential_ref=parse_credential_vault_uri("env://POCKETCASTS_BEARER_REF"),
+                max_response_bytes=4_096,
+            ),
+            state_store=state_store,
+            secret_provider=vault,
+            http_client=err_http,
+            sleep_ms_fn=_noop_sleep,
+        )
+        with pytest.raises(RuntimeError, match="exhausted retries"):
+            await pc_conn.ingest_batch(limit=5)
+        mode["kind"] = "oversize"
+        with pytest.raises(BudgetExceededError):
+            await pc_conn.ingest_batch(limit=5)
+        mode["kind"] = "list_root"
+        with pytest.raises(ValueError, match="Expected JSON object"):
+            await pc_conn.ingest_batch(limit=5)
+
+
+@given(
+    keyword=st.sampled_from(("DOCTYPE", "doctype", "DoCtYpE", "ENTITY", "entity", "eNtItY")),
+    leading_ws=st.sampled_from(("", " ", "  ", "\t")),
+    retry_header=st.sampled_from(
+        (None, "", "bad", "-inf", "inf", "+inf", "Infinity", "999999", "-5", "0", "nan", "1.5")
+    ),
+)
+def test_hypothesis_xxe_declaration_rejection_and_retry_after_clamping(
+    keyword: str,
+    leading_ws: str,
+    retry_header: str | None,
+) -> None:
+    """Property: any case/whitespace DOCTYPE or ENTITY fails and Retry-After clamps into bounds."""
+    malicious_xml = f"<?xml version='1.0'?><!{leading_ws}{keyword} x 'y'><rss/>"
+    with pytest.raises(ValueError):
+        assert_xml_free_of_doctype_and_entities(malicious_xml)
+
+    delay_ms = compute_pocketcasts_retry_delay_ms(retry_header, attempt=1, base_backoff_ms=250)
+    assert 100 <= delay_ms <= 60_000
+    if retry_header in {"inf", "+inf", "Infinity", "999999"}:
+        assert delay_ms == 60_000

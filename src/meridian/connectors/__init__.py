@@ -1,0 +1,53 @@
+"""Public portal for Meridian READ_ONLY vertical feed and PocketCasts connectors."""
+
+from meridian.connectors.feeds import (
+    FEED_ENTRY_CONTRACT,
+    FeedConnectorConfig,
+    FeedEntryCoreRecord,
+    FeedFormatKind,
+    FeedJsonValue,
+    FeedLookupResult,
+    FeedVerticalConnector,
+    GuardedAsyncHttpClient,
+    GuardedStateStore,
+    NormalizedFeedItem,
+    assert_xml_free_of_doctype_and_entities,
+    parse_feed_payload,
+    validate_public_feed_url,
+)
+from meridian.connectors.pocketcasts import (
+    POCKETCASTS_EPISODE_CONTRACT,
+    PocketCastsConnectorConfig,
+    PocketCastsEpisodeFilter,
+    PocketCastsEpisodeRecord,
+    PocketCastsIngestBatchReport,
+    PocketCastsJsonMap,
+    PocketCastsListenStatus,
+    PocketCastsVerticalConnector,
+    compute_pocketcasts_retry_delay_ms,
+)
+
+__all__ = [
+    "FEED_ENTRY_CONTRACT",
+    "POCKETCASTS_EPISODE_CONTRACT",
+    "FeedConnectorConfig",
+    "FeedEntryCoreRecord",
+    "FeedFormatKind",
+    "FeedJsonValue",
+    "FeedLookupResult",
+    "FeedVerticalConnector",
+    "GuardedAsyncHttpClient",
+    "GuardedStateStore",
+    "NormalizedFeedItem",
+    "PocketCastsConnectorConfig",
+    "PocketCastsEpisodeFilter",
+    "PocketCastsEpisodeRecord",
+    "PocketCastsIngestBatchReport",
+    "PocketCastsJsonMap",
+    "PocketCastsListenStatus",
+    "PocketCastsVerticalConnector",
+    "assert_xml_free_of_doctype_and_entities",
+    "compute_pocketcasts_retry_delay_ms",
+    "parse_feed_payload",
+    "validate_public_feed_url",
+]
