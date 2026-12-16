@@ -17,6 +17,19 @@
       "redline_status": "existing"
     },
     {
+      "room_id": "meridian/connectors",
+      "label": "connectors",
+      "member_id": ".",
+      "language": "python",
+      "wall_rating": "compartment_wall",
+      "module_count": 3,
+      "max_modules": 35,
+      "public_symbol_count": 20,
+      "breaker_count": 9,
+      "topological_rank": 0,
+      "redline_status": "existing"
+    },
+    {
       "room_id": "meridian/domain",
       "label": "domain",
       "member_id": ".",
@@ -26,7 +39,7 @@
       "max_modules": 35,
       "public_symbol_count": 17,
       "breaker_count": 14,
-      "topological_rank": 0,
+      "topological_rank": 1,
       "redline_status": "existing"
     }
   ],
@@ -39,14 +52,204 @@
       "thickness_px": 1
     },
     {
+      "wall_id": "wall:meridian/connectors:envelope",
+      "room_id": "meridian/connectors",
+      "adjacent_room_id": "",
+      "rating": "compartment_wall",
+      "thickness_px": 2
+    },
+    {
       "wall_id": "wall:meridian/domain:envelope",
       "room_id": "meridian/domain",
       "adjacent_room_id": "",
       "rating": "compartment_wall",
       "thickness_px": 2
+    },
+    {
+      "wall_id": "wall:meridian/connectors|meridian/domain",
+      "room_id": "meridian/connectors",
+      "adjacent_room_id": "meridian/domain",
+      "rating": "compartment_wall",
+      "thickness_px": 2
     }
   ],
   "port_pins": [
+    {
+      "pin_id": "meridian/connectors::in:FEED_ENTRY_CONTRACT",
+      "room_id": "meridian/connectors",
+      "symbol_name": "FEED_ENTRY_CONTRACT",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/connectors::in:FeedConnectorConfig",
+      "room_id": "meridian/connectors",
+      "symbol_name": "FeedConnectorConfig",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/connectors::in:FeedEntryCoreRecord",
+      "room_id": "meridian/connectors",
+      "symbol_name": "FeedEntryCoreRecord",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/connectors::in:FeedFormatKind",
+      "room_id": "meridian/connectors",
+      "symbol_name": "FeedFormatKind",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/connectors::in:FeedJsonValue",
+      "room_id": "meridian/connectors",
+      "symbol_name": "FeedJsonValue",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/connectors::in:FeedLookupResult",
+      "room_id": "meridian/connectors",
+      "symbol_name": "FeedLookupResult",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/connectors::in:FeedVerticalConnector",
+      "room_id": "meridian/connectors",
+      "symbol_name": "FeedVerticalConnector",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/connectors::in:GuardedAsyncHttpClient",
+      "room_id": "meridian/connectors",
+      "symbol_name": "GuardedAsyncHttpClient",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/connectors::in:GuardedStateStore",
+      "room_id": "meridian/connectors",
+      "symbol_name": "GuardedStateStore",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/connectors::in:NormalizedFeedItem",
+      "room_id": "meridian/connectors",
+      "symbol_name": "NormalizedFeedItem",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/connectors::in:POCKETCASTS_EPISODE_CONTRACT",
+      "room_id": "meridian/connectors",
+      "symbol_name": "POCKETCASTS_EPISODE_CONTRACT",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/connectors::in:PocketCastsConnectorConfig",
+      "room_id": "meridian/connectors",
+      "symbol_name": "PocketCastsConnectorConfig",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/connectors::in:PocketCastsEpisodeFilter",
+      "room_id": "meridian/connectors",
+      "symbol_name": "PocketCastsEpisodeFilter",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/connectors::in:PocketCastsEpisodeRecord",
+      "room_id": "meridian/connectors",
+      "symbol_name": "PocketCastsEpisodeRecord",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/connectors::in:PocketCastsIngestBatchReport",
+      "room_id": "meridian/connectors",
+      "symbol_name": "PocketCastsIngestBatchReport",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/connectors::in:PocketCastsJsonMap",
+      "room_id": "meridian/connectors",
+      "symbol_name": "PocketCastsJsonMap",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/connectors::in:PocketCastsListenStatus",
+      "room_id": "meridian/connectors",
+      "symbol_name": "PocketCastsListenStatus",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/connectors::in:PocketCastsVerticalConnector",
+      "room_id": "meridian/connectors",
+      "symbol_name": "PocketCastsVerticalConnector",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/connectors::in:assert_xml_free_of_doctype_and_entities",
+      "room_id": "meridian/connectors",
+      "symbol_name": "assert_xml_free_of_doctype_and_entities",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/connectors::in:compute_pocketcasts_retry_delay_ms",
+      "room_id": "meridian/connectors",
+      "symbol_name": "compute_pocketcasts_retry_delay_ms",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/connectors::in:parse_feed_payload",
+      "room_id": "meridian/connectors",
+      "symbol_name": "parse_feed_payload",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/connectors::in:validate_public_feed_url",
+      "room_id": "meridian/connectors",
+      "symbol_name": "validate_public_feed_url",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
     {
       "pin_id": "meridian/domain::in:AdvisorySeverity",
       "room_id": "meridian/domain",
@@ -302,9 +505,71 @@
       "direction": "inbound_port",
       "has_circuit_breaker": true,
       "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/connectors::out:meridian/domain",
+      "room_id": "meridian/connectors",
+      "symbol_name": "out->meridian/domain",
+      "direction": "outbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
     }
   ],
   "circuit_breakers": [
+    {
+      "breaker_id": "meridian/connectors::cb:FeedConnectorConfig",
+      "room_id": "meridian/connectors",
+      "symbol_name": "FeedConnectorConfig",
+      "guard_kind": "strict_schema"
+    },
+    {
+      "breaker_id": "meridian/connectors::cb:FeedLookupResult",
+      "room_id": "meridian/connectors",
+      "symbol_name": "FeedLookupResult",
+      "guard_kind": "strict_schema"
+    },
+    {
+      "breaker_id": "meridian/connectors::cb:NormalizedFeedItem",
+      "room_id": "meridian/connectors",
+      "symbol_name": "NormalizedFeedItem",
+      "guard_kind": "strict_schema"
+    },
+    {
+      "breaker_id": "meridian/connectors::cb:PocketCastsConnectorConfig",
+      "room_id": "meridian/connectors",
+      "symbol_name": "PocketCastsConnectorConfig",
+      "guard_kind": "strict_schema"
+    },
+    {
+      "breaker_id": "meridian/connectors::cb:PocketCastsIngestBatchReport",
+      "room_id": "meridian/connectors",
+      "symbol_name": "PocketCastsIngestBatchReport",
+      "guard_kind": "strict_schema"
+    },
+    {
+      "breaker_id": "meridian/connectors::cb:assert_xml_free_of_doctype_and_entities",
+      "room_id": "meridian/connectors",
+      "symbol_name": "assert_xml_free_of_doctype_and_entities",
+      "guard_kind": "jezz_callable"
+    },
+    {
+      "breaker_id": "meridian/connectors::cb:compute_pocketcasts_retry_delay_ms",
+      "room_id": "meridian/connectors",
+      "symbol_name": "compute_pocketcasts_retry_delay_ms",
+      "guard_kind": "jezz_callable"
+    },
+    {
+      "breaker_id": "meridian/connectors::cb:parse_feed_payload",
+      "room_id": "meridian/connectors",
+      "symbol_name": "parse_feed_payload",
+      "guard_kind": "jezz_callable"
+    },
+    {
+      "breaker_id": "meridian/connectors::cb:validate_public_feed_url",
+      "room_id": "meridian/connectors",
+      "symbol_name": "validate_public_feed_url",
+      "guard_kind": "jezz_callable"
+    },
     {
       "breaker_id": "meridian/domain::cb:CrossContextKnowledgeNote",
       "room_id": "meridian/domain",
@@ -390,8 +655,86 @@
       "guard_kind": "jezz_callable"
     }
   ],
-  "buses": [],
+  "buses": [
+    {
+      "bus_id": "meridian/connectors->meridian/domain",
+      "source_room": "meridian/connectors",
+      "target_room": "meridian/domain",
+      "port_symbols": [
+        "admits_vertical_readonly_rank",
+        "clamp_backoff_delay_ms",
+        "clamp_feed_item_limit",
+        "clamp_http_timeout_sec"
+      ],
+      "call_count": 20,
+      "has_breaker_guard": true,
+      "redline_status": "existing"
+    }
+  ],
   "external_risers": [
+    {
+      "riser_id": "meridian/connectors=>riser:external_package:alloy",
+      "room_id": "meridian/connectors",
+      "kind": "external_package",
+      "target_name": "alloy",
+      "redline_status": "existing"
+    },
+    {
+      "riser_id": "meridian/connectors=>riser:external_package:augur",
+      "room_id": "meridian/connectors",
+      "kind": "external_package",
+      "target_name": "augur",
+      "redline_status": "existing"
+    },
+    {
+      "riser_id": "meridian/connectors=>riser:external_package:bedrock",
+      "room_id": "meridian/connectors",
+      "kind": "external_package",
+      "target_name": "bedrock",
+      "redline_status": "existing"
+    },
+    {
+      "riser_id": "meridian/connectors=>riser:external_package:conduit",
+      "room_id": "meridian/connectors",
+      "kind": "external_package",
+      "target_name": "conduit",
+      "redline_status": "existing"
+    },
+    {
+      "riser_id": "meridian/connectors=>riser:external_package:jezz",
+      "room_id": "meridian/connectors",
+      "kind": "external_package",
+      "target_name": "jezz",
+      "redline_status": "existing"
+    },
+    {
+      "riser_id": "meridian/connectors=>riser:external_package:pydantic",
+      "room_id": "meridian/connectors",
+      "kind": "external_package",
+      "target_name": "pydantic",
+      "redline_status": "existing"
+    },
+    {
+      "riser_id": "meridian/connectors=>riser:network_io:httpx",
+      "room_id": "meridian/connectors",
+      "kind": "network_io",
+      "target_name": "httpx",
+      "redline_status": "existing"
+    },
+    {
+      "riser_id": "meridian/connectors=>riser:network_io:socket",
+      "room_id": "meridian/connectors",
+      "kind": "network_io",
+      "target_name": "socket",
+      "redline_status": "existing"
+    },
+    {
+      "riser_id": "meridian/connectors=>riser:network_io:urllib",
+      "room_id": "meridian/connectors",
+      "kind": "network_io",
+      "target_name": "urllib",
+      "redline_status": "existing"
+    },
     {
       "riser_id": "meridian/domain=>riser:external_package:alloy",
       "room_id": "meridian/domain",
@@ -444,5 +787,5 @@
   ],
   "invariant_pins": [],
   "redlines": [],
-  "netlist_digest": "sha256:26af6c329c0dbde7cbd832a32b20818451d4753e396456ad020a3b7dbe47c2b8"
+  "netlist_digest": "sha256:60e1847762a605b9bfb8a9d2ae2b98e866d19952383fbba76ac06b2031022044"
 }
