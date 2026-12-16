@@ -1,0 +1,50 @@
+{
+  "mandate_id": "MND-MERIDIAN-02-CONNECTORS",
+  "title": "Slice 2 — RSS/Atom/JSONFeed and PocketCasts Read-Only Vertical Connectors",
+  "objective": "Implement zero-kernel-churn ConnectorPort adapters for RSS 2.0 / Atom 1.0 / JSONFeed 1.1 (with XXE DOCTYPE/ENTITY rejection, global-IP SSRF checks, streamed 512 KiB caps, URL sanitization, and ETag/GUID CAS watermarks) and PocketCasts read-only listening/episode sync (CredentialVaultUriRef auth and Alloy MalformedQuarantine drift isolation).",
+  "invariants": [
+    {
+      "invariant_id": "INV-004",
+      "statement": "FeedVerticalConnector rejects XML payloads containing DOCTYPE or ENTITY declarations prior to parsing, enforces global-IP SSRF checks and streamed 512 KiB caps, sanitizes item URLs, and exposes strictly READ_ONLY (rank == 0) capabilities.",
+      "verification_symbol": "meridian.connectors.feeds.FeedVerticalConnector"
+    },
+    {
+      "invariant_id": "INV-005",
+      "statement": "PocketCastsVerticalConnector enforces READ_ONLY posture, host-resolved CredentialVaultUriRef bearer auth, clamped backoff/timeouts, strict non-null JSON extraction, and Alloy Tier-1 airlock normalization with zero upstream edits to augur or bedrock.",
+      "verification_symbol": "meridian.connectors.pocketcasts.PocketCastsVerticalConnector"
+    }
+  ],
+  "write_scopes": [
+    {
+      "scope_id": "scope_meridian_connectors",
+      "owned_files": [
+        "src/meridian/connectors/__init__.py",
+        "src/meridian/connectors/feeds.py",
+        "src/meridian/connectors/pocketcasts.py"
+      ],
+      "contract_symbols": [
+        "meridian.connectors.feeds.FeedVerticalConnector",
+        "meridian.connectors.pocketcasts.PocketCastsVerticalConnector"
+      ],
+      "depends_on": []
+    },
+    {
+      "scope_id": "scope_meridian_connectors_tests",
+      "owned_files": [
+        "tests/test_vertical_connectors.py"
+      ],
+      "contract_symbols": [
+        "test_feed_xxe_ssrf_and_pocketcasts_readonly_ingest"
+      ],
+      "depends_on": [
+        "scope_meridian_connectors"
+      ]
+    }
+  ],
+  "required_dependencies": [],
+  "consultation_targets": [],
+  "out_of_scope": [
+    "Tidal OAuth/catalog connector (deferred until pulled by a downstream music project)."
+  ],
+  "open_ambiguities": []
+}

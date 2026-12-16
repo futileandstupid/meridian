@@ -1,38 +1,15 @@
-# `jezz-template-python` — JBC Edition 1.3 Starter
+# `meridian` — Domain Research Agent Profiles & Vertical Connectors
 
-Turnkey **Python 3.14+** starter repository governed by the **Jezz Software Building Code (`JBC` Edition 1.3)** and **Permit-and-Contract Engineering (`PCE`)**.
+`futileandstupid/meridian` implements **Stage 5** parameterized domain-specific research agent profiles, least-privilege Monty/MCP capability binding, and on-demand read-only vertical connectors (`RSS/Atom/JSONFeed` and `PocketCasts`), governed by **Jezz Software Building Code (`JBC` Edition 1.3)** and **Permit-and-Contract Engineering (`PCE`)**, pinned downward to `jezz@v0.9.3`, `bedrock@v0.1.0`, `alloy@v0.1.0`, `augur@v0.1.0`, and `conduit@v0.1.0`.
 
-## Architectural Layout (`domain` + `gateway`)
+## Architecture (`src/meridian/`)
 
-- **`src/ledger_starter/domain/`** — Pure conserved settlement fee calculus with closed Pydantic models (`extra="forbid"`, `frozen=True`, `strict=True`, `allow_inf_nan=False`), `@validate_call` runtime circuit breakers, and Z3-discharged `@icontract` preconditions/postconditions.
-- **`src/ledger_starter/gateway/`** — Untrusted JSON wire ingress adapter routing exclusively through `ledger_starter.domain`'s perimeter barrel exports.
-- **`blueprint.json`** — Sealed architectural netlist (`BlueprintGraph`) enforced against `SHORT_CIRCUIT` and `ENCAPSULATION_BREACH` defects via Layout-vs-Schematic (`LVS`).
-- **`tests/test_settlement.py`** — Universally quantified `Hypothesis` conservation property suite and schema rejection falsifiers.
-
-## Quickstart
-
-Scaffold locally via `jezz` or click **Use this template** on GitHub:
-
-```bash
-uvx --from git+https://github.com/futileandstupid/jezz@v0.9.3 jezz init my-service --scaffold python
-cd my-service
-uv sync --all-groups
-```
-
-## Verification Gates
-
-```bash
-# 1. Native static & property-based gates
-uv run ruff check .
-uv run mypy .
-uv run pytest
-
-# 2. Statutory JBC Edition 1.3 inspection (30 static provisions)
-uvx --from git+https://github.com/futileandstupid/jezz@v0.9.3 jezz inspect .
-
-# 3. Deductive Z3 SMT contract proof discharge
-uvx --from git+https://github.com/futileandstupid/jezz@v0.9.3 jezz prove . --require-deductive
-
-# 4. Layout-vs-Schematic (LVS) architectural verification & interactive CAD Sheet A-1 / E-1
-uvx --from git+https://github.com/futileandstupid/jezz@v0.9.3 jezz blueprint . --verify-target blueprint.json --write-html blueprint.html
-```
+- **`meridian/domain`** — Z3-proved profile-posture, vertical read-only admission, feed-item limit, HTTP timeout, and exponential-backoff kernels (`admits_profile_capability_rank`, `admits_vertical_readonly_rank`, `clamp_feed_item_limit`, `clamp_http_timeout_sec`, `clamp_backoff_delay_ms`), declarative `DomainResearchProfile` & domain rubric schemas, and domain-typed output contracts.
+- **`meridian/connectors`** — Two zero-kernel-churn `augur.domain.ConnectorPort` vertical adapters (`INV-STG5-003`):
+  1. `FeedVerticalConnector` (`RSS 2.0`, `Atom 1.0`, and `JSONFeed 1.1`) with XXE-blocking XML verification (`<!DOCTYPE` / `<!ENTITY` rejected), SSRF global-IP validation, streamed `512 KiB` byte ceilings, URL secret sanitization, and `bedrock` `OperationalStatePort` ETag/entry-GUID watermarks.
+  2. `PocketCastsVerticalConnector` (`READ_ONLY`, `rank == 0`) normalizing subscribed feeds, starred/in-progress episodes, and listening history via `CredentialVaultUriRef` bearer auth and `alloy` Tier-1 `MalformedQuarantine` schema-drift isolation.
+- **`meridian/profiles`** — Least-privilege capability binder pruning undeclared `augur`/`conduit`/vertical connectors and tools (`INV-STG5-001`), domain rubric evaluator (`INV-STG5-002`), and three built-in domain profiles:
+  1. `software_advisory` — Software architecture, security advisory (CVE/GHSA), & dependency research.
+  2. `personal_synthesis` — Cross-context Firefox + Discord + Proton mail -> Capacities typed draft synthesis.
+  3. `media_feeds` — Podcast / long-form media & RSS/PocketCasts feed -> claim-verified Capacities show-note synthesis.
+- **`meridian/gateway`** — Stream-injected `meridian` CLI (`list-profiles`, `run-profile [--publish-capacities --apply]`, `ingest-vertical`, `mcp`, `seal`), workspace-contained stdio MCP server with truthful `ToolAnnotations`, and transactional two-file `blueprint.json` + `dossier.json` sealer.

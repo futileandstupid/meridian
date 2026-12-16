@@ -1,0 +1,63 @@
+{
+  "mandate_id": "MND-MERIDIAN-01-DOMAIN",
+  "title": "Slice 1 — Meridian Domain Kernels, Least-Privilege Profile Schemas, and Typed Rubrics",
+  "objective": "Implement Z3-proved profile-posture, vertical read-only, feed-limit, timeout, and backoff kernels, DomainResearchProfile allowlist and rubric schemas, and domain-specific Alloy CoreRecord / Pydantic v2 output schemas (SoftwareAdvisoryFinding, CrossContextKnowledgeNote, MediaEpisodeSynthesisNote) in meridian.domain.",
+  "invariants": [
+    {
+      "invariant_id": "INV-001",
+      "statement": "Profile capability admission holds exclusively when a capability is explicitly allowlisted by the DomainResearchProfile and its posture_rank does not exceed the profile ceiling rank.",
+      "verification_symbol": "meridian.domain.bounds.admits_profile_capability_rank"
+    },
+    {
+      "invariant_id": "INV-002",
+      "statement": "Vertical feed and media capability descriptors admit strictly READ_ONLY (rank == 0), feed limits clamp into [1, 200], HTTP timeouts clamp into [1, 30]s, and backoff delays clamp into [100, 60000]ms.",
+      "verification_symbol": "meridian.domain.bounds.admits_vertical_readonly_rank"
+    },
+    {
+      "invariant_id": "INV-003",
+      "statement": "DomainResearchProfile requires non-empty allowlists, distinct synthesizer vs falsifier model vendor families, and domain-typed output closure referencing verified bedrock ProvenanceSpan citations.",
+      "verification_symbol": "meridian.domain.schemas.DomainResearchProfile"
+    }
+  ],
+  "write_scopes": [
+    {
+      "scope_id": "scope_meridian_domain",
+      "owned_files": [
+        "src/meridian/__init__.py",
+        "src/meridian/domain/__init__.py",
+        "src/meridian/domain/bounds.py",
+        "src/meridian/domain/schemas.py"
+      ],
+      "contract_symbols": [
+        "meridian.domain.bounds.admits_profile_capability_rank",
+        "meridian.domain.bounds.admits_vertical_readonly_rank",
+        "meridian.domain.bounds.clamp_feed_item_limit",
+        "meridian.domain.bounds.clamp_http_timeout_sec",
+        "meridian.domain.bounds.clamp_backoff_delay_ms",
+        "meridian.domain.schemas.DomainResearchProfile",
+        "meridian.domain.schemas.DomainProfileRunResult"
+      ],
+      "depends_on": []
+    },
+    {
+      "scope_id": "scope_meridian_domain_tests",
+      "owned_files": [
+        "tests/test_bounds.py",
+        "tests/test_domain_profiles_and_schemas.py"
+      ],
+      "contract_symbols": [
+        "test_admits_profile_capability_rank_requires_allowlist_and_ceiling",
+        "test_domain_research_profile_invariants_and_typed_outputs"
+      ],
+      "depends_on": [
+        "scope_meridian_domain"
+      ]
+    }
+  ],
+  "required_dependencies": [],
+  "consultation_targets": [],
+  "out_of_scope": [
+    "Importing httpx, xml, or mcp inside meridian.domain."
+  ],
+  "open_ambiguities": []
+}
