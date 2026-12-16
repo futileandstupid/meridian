@@ -1,0 +1,12 @@
+{
+  "permit_id": "PRM-MERIDIAN-03-PROFILES",
+  "mandate_id": "MND-MERIDIAN-03-PROFILES",
+  "head_sha": "5117d9a032e8c1ada9234896e56f6d0bca744462",
+  "red_attestation_digest": "sha256:327ef7ca27d8e87895ea7ca8acbd9b68fd65589d9f06e23612c41246db2ae475",
+  "green_test_digest": "sha256:2a81c5a96aed426a9c458b2e2534bbe496f698b10cb6dd3976bcb88ac8cc1cc6",
+  "artifact_digest": "sha256:bfd1ae38d5620378f5e2cbcbe2958f7e7c81331eed5f3132f119686d829991a6",
+  "dossier_relpath": ".jezz/dossiers/PRM-MERIDIAN-03-PROFILES.json",
+  "contract_obligations_checked": 1,
+  "sealed_at_iso": "2026-12-16T19:16:39Z",
+  "receipt_seal": "sha256:ab6a2c11b7d6fa6722c53791b0dc69e9dcf7b61521a8940b420bd6d6d47187f4"
+}

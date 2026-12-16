@@ -35,6 +35,21 @@
         "meridian.connectors.pocketcasts.PocketCastsVerticalConnector",
         "test_feed_xxe_ssrf_and_pocketcasts_readonly_ingest"
       ]
+    },
+    {
+      "mandate_id": "MND-MERIDIAN-03-PROFILES",
+      "title": "Slice 3 — Least-Privilege Capability Binder and Three Anchor Domain Research Profiles",
+      "artifact_digest": "bfd1ae38d5620378f5e2cbcbe2958f7e7c81331eed5f3132f119686d829991a6",
+      "invariants": [
+        "INV-006 (meridian.profiles.binder.bind_profile_capabilities): bind_profile_capabilities prunes any connector not in profile.allowed_connector_ids and any tool not satisfying admits_profile_capability_rank so undeclared connectors are unreachable inside the session.",
+        "INV-007 (meridian.profiles.runner.execute_domain_profile): Built-in profiles (software_advisory, personal_synthesis, media_feeds) validate synthesized outputs against profile-specific domain rubrics and ProvenanceSpan closure prior to returning DomainProfileRunResult."
+      ],
+      "contract_symbols": [
+        "meridian.profiles.binder.bind_profile_capabilities",
+        "meridian.profiles.catalog.list_builtin_profiles",
+        "meridian.profiles.runner.execute_domain_profile",
+        "test_least_privilege_binding_and_three_builtin_profiles"
+      ]
     }
   ],
   "architectural_notes": [],

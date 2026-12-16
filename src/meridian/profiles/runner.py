@@ -1,0 +1,349 @@
+"""Domain research profile runner, rubric verifier, and typed record projector (INV-006..007)."""
+
+import re
+from typing import Annotated, Final
+
+from alloy.domain import UtcIsoTimestampStr
+from augur.connectors import (
+    CapacitiesConnectorConfig,
+    CapacitiesDraftPublishReceipt,
+    publish_dossier_to_capacities,
+)
+from augur.domain import (
+    ClaimDisposition,
+    EpistemicDossier,
+    SearchProviderPort,
+    SynthesizedClaim,
+    posture_to_rank,
+)
+from augur.kernel import ResearchRunConfig, run_epistemic_research
+from bedrock.domain import ArtifactLakePort, HybridIndexPort
+from jezz.agents.providers import GuardedProviderModel
+from jezz.guards import (
+    STRICT_FROZEN_CONFIG,
+    WIRE_TUPLE_VALIDATOR,
+    IdentifierStr,
+    InstanceGuard,
+    ShortText,
+    jezz_callable,
+)
+from jezz.secrets import GuardedSecretProvider
+from pydantic import BaseModel, Field
+
+from meridian.connectors.feeds import GuardedAsyncHttpClient, GuardedStateStore
+from meridian.domain.bounds import admits_profile_capability_rank
+from meridian.domain.schemas import (
+    DEFAULT_SYNTHESIS_VALIDATED_AT,
+    AdvisorySeverity,
+    CrossContextKnowledgeNote,
+    DomainProfileKind,
+    DomainProfileRunResult,
+    DomainResearchProfile,
+    DomainRubricAuditReport,
+    DomainRubricCriterion,
+    DomainRubricCriterionResult,
+    DomainTypedRecord,
+    MediaEpisodeSynthesisNote,
+    SoftwareAdvisoryFinding,
+    project_domain_record_to_envelope,
+)
+from meridian.profiles.binder import (
+    GuardedConnectorPort,
+    bind_profile_capabilities,
+    build_profile_scoped_toolset,
+)
+
+type GuardedSearchProvider = Annotated[SearchProviderPort, InstanceGuard(SearchProviderPort)]
+type GuardedArtifactLake = Annotated[ArtifactLakePort, InstanceGuard(ArtifactLakePort)]
+type GuardedHybridIndex = Annotated[HybridIndexPort, InstanceGuard(HybridIndexPort)]
+
+_ADVISORY_ID_RE: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:CVE-\d{4}-\d{4,7}|GHSA-[0-9a-z]{4}-[0-9a-z]{4}-[0-9a-z]{4})\b",
+    flags=re.IGNORECASE,
+)
+
+
+class ProfileExecutionRequest(BaseModel):
+    """Execution parameters for ``execute_domain_profile`` defaulting Capacities to dry-run."""
+
+    model_config = STRICT_FROZEN_CONFIG
+
+    query: ShortText
+    dossier_id: IdentifierStr = "meridian-run-01"
+    publish_to_capacities: bool = False
+    apply_capacities_write: bool = False
+    require_rubric_pass: bool = True
+    validated_at: UtcIsoTimestampStr = DEFAULT_SYNTHESIS_VALIDATED_AT
+
+
+class ProfileExecutionDeps(BaseModel):
+    """Injected hexagonal ports and optional Capacities/model overrides for profile execution."""
+
+    model_config = STRICT_FROZEN_CONFIG
+
+    search_provider: GuardedSearchProvider
+    artifact_lake: GuardedArtifactLake
+    hybrid_index: GuardedHybridIndex
+    connectors: Annotated[
+        tuple[GuardedConnectorPort, ...],
+        WIRE_TUPLE_VALIDATOR,
+        Field(max_length=64),
+    ] = ()
+    capacities_config: CapacitiesConnectorConfig | None = None
+    state_store: GuardedStateStore | None = None
+    secret_provider: GuardedSecretProvider | None = Field(default=None, repr=False)
+    capacities_http_client: GuardedAsyncHttpClient | None = None
+    synthesizer_runtime_model: GuardedProviderModel | None = None
+    falsifier_runtime_model: GuardedProviderModel | None = None
+
+
+def _evaluate_single_criterion(
+    criterion: DomainRubricCriterion,
+    supported_claims: list[SynthesizedClaim],
+    refuted_count: int,
+    distinct_artifact_count: int,
+    combined_text: str,
+) -> DomainRubricCriterionResult:
+    qualifying = [c for c in supported_claims if c.confidence >= criterion.min_confidence]
+    failures: list[str] = []
+    if len(qualifying) < criterion.min_supported_claims:
+        failures.append(
+            f"qualifying_supported={len(qualifying)} < {criterion.min_supported_claims}"
+        )
+    if distinct_artifact_count < criterion.min_distinct_artifacts:
+        failures.append(
+            f"distinct_artifacts={distinct_artifact_count} < {criterion.min_distinct_artifacts}"
+        )
+    if criterion.require_zero_refuted_claims and refuted_count > 0:
+        failures.append(f"refuted_claims={refuted_count} > 0")
+    missing_kw = [kw for kw in criterion.required_keywords if kw.lower() not in combined_text]
+    if missing_kw:
+        failures.append(f"missing_keywords={','.join(missing_kw)}")
+
+    if not failures:
+        detail = (
+            f"Passed: {len(qualifying)} supported claim(s), "
+            f"{distinct_artifact_count} distinct artifact(s), {refuted_count} refuted."
+        )
+        return DomainRubricCriterionResult(
+            criterion_id=criterion.criterion_id,
+            passed=True,
+            detail=detail[:1024],
+        )
+    return DomainRubricCriterionResult(
+        criterion_id=criterion.criterion_id,
+        passed=False,
+        detail=("Failed: " + "; ".join(failures))[:1024],
+    )
+
+
+@jezz_callable
+def evaluate_profile_rubric(
+    profile: DomainResearchProfile,
+    dossier: EpistemicDossier,
+) -> DomainRubricAuditReport:
+    """Audit ``dossier`` claims, falsification verdicts, and artifacts against ``profile``."""
+    verdict_by_claim = {v.claim_id: v for v in dossier.verdicts}
+    supported = [
+        c
+        for c in dossier.claims
+        if verdict_by_claim[c.claim_id].outcome == ClaimDisposition.SUPPORTED
+    ]
+    refuted = [
+        c
+        for c in dossier.claims
+        if verdict_by_claim[c.claim_id].outcome == ClaimDisposition.REFUTED
+    ]
+    distinct_artifacts = {s.artifact_uri for c in dossier.claims for s in c.provenance_spans}
+    combined_text = " ".join(c.statement.lower() for c in dossier.claims)
+
+    results = tuple(
+        _evaluate_single_criterion(
+            crit,
+            supported,
+            len(refuted),
+            len(distinct_artifacts),
+            combined_text,
+        )
+        for crit in profile.rubric_criteria
+    )
+    return DomainRubricAuditReport(
+        profile_id=profile.profile_id,
+        passed=all(item.passed for item in results),
+        supported_claim_count=len(supported),
+        refuted_claim_count=len(refuted),
+        distinct_artifact_count=len(distinct_artifacts),
+        criterion_results=results,
+    )
+
+
+def _infer_advisory_severity(statement: str) -> AdvisorySeverity:
+    lowered = statement.lower()
+    for token, sev in (
+        ("critical", AdvisorySeverity.CRITICAL),
+        ("high", AdvisorySeverity.HIGH),
+        ("medium", AdvisorySeverity.MEDIUM),
+        ("low", AdvisorySeverity.LOW),
+    ):
+        if token in lowered:
+            return sev
+    return AdvisorySeverity.INFO
+
+
+def _extract_advisory_identifier(statement: str) -> IdentifierStr:
+    match = _ADVISORY_ID_RE.search(statement)
+    if match is None:
+        return "ADVISORY-GENERAL"
+    raw_token = match.group(0)
+    if raw_token.upper().startswith("CVE-"):
+        return raw_token.upper()
+    return "GHSA-" + raw_token[5:].lower()
+
+
+def _project_single_claim_record(
+    profile: DomainResearchProfile,
+    dossier: EpistemicDossier,
+    claim: SynthesizedClaim,
+    idx: int,
+) -> DomainTypedRecord:
+    if profile.kind == DomainProfileKind.SOFTWARE_ADVISORY:
+        return SoftwareAdvisoryFinding(
+            finding_id=f"{dossier.dossier_id}_finding_{idx}",
+            claim_id=claim.claim_id,
+            advisory_id=_extract_advisory_identifier(claim.statement),
+            package_or_component=profile.corpus_namespace,
+            severity=_infer_advisory_severity(claim.statement),
+            summary=claim.statement,
+            confidence=claim.confidence,
+            provenance_spans=claim.provenance_spans,
+        )
+    if profile.kind == DomainProfileKind.PERSONAL_SYNTHESIS:
+        return CrossContextKnowledgeNote(
+            note_id=f"{dossier.dossier_id}_note_{idx}",
+            claim_id=claim.claim_id,
+            title=f"[{profile.title[:64]}] {dossier.query[:120]}",
+            synthesis_body=claim.statement,
+            context_sources=profile.allowed_connector_ids,
+            tags=("meridian-draft", profile.profile_id),
+            confidence=claim.confidence,
+            provenance_spans=claim.provenance_spans,
+        )
+    return MediaEpisodeSynthesisNote(
+        episode_note_id=f"{dossier.dossier_id}_media_{idx}",
+        claim_id=claim.claim_id,
+        feed_or_show_title=profile.title[:200],
+        episode_title=dossier.query[:200],
+        key_takeaway=claim.statement,
+        confidence=claim.confidence,
+        provenance_spans=claim.provenance_spans,
+    )
+
+
+@jezz_callable
+def project_dossier_to_domain_records(
+    profile: DomainResearchProfile,
+    dossier: EpistemicDossier,
+) -> tuple[DomainTypedRecord, ...]:
+    """Project verified ``EpistemicDossier`` claims onto typed domain output records (INV-003)."""
+    return tuple(
+        _project_single_claim_record(profile, dossier, claim, idx)
+        for idx, claim in enumerate(dossier.claims)
+    )
+
+
+async def _maybe_publish_capacities_draft(
+    profile: DomainResearchProfile,
+    dossier: EpistemicDossier,
+    request: ProfileExecutionRequest,
+    deps: ProfileExecutionDeps,
+) -> tuple[bool, CapacitiesDraftPublishReceipt | None]:
+    if not (request.publish_to_capacities and request.apply_capacities_write):
+        return True, None
+    can_publish = "capacities" in profile.allowed_connector_ids and admits_profile_capability_rank(
+        posture_to_rank(profile.session_ceiling),
+        1,
+        "capacities_publish_draft" in profile.allowed_capability_names,
+    )
+    if not can_publish:
+        msg = (
+            f"Profile '{profile.profile_id}' posture/allowlist forbids Capacities draft "
+            "publication (INV-006)."
+        )
+        raise ValueError(msg)
+    if deps.capacities_config is None or deps.state_store is None:
+        msg = (
+            "Applied Capacities draft publication requires 'capacities_config' and "
+            "'state_store' in ProfileExecutionDeps."
+        )
+        raise ValueError(msg)
+    receipt = await publish_dossier_to_capacities(
+        dossier,
+        deps.capacities_config,
+        state_store=deps.state_store,
+        secret_provider=deps.secret_provider,
+        target_mode=profile.default_capacities_mode,
+        http_client=deps.capacities_http_client,
+    )
+    return False, receipt
+
+
+@jezz_callable
+async def execute_domain_profile(
+    profile: DomainResearchProfile,
+    request: ProfileExecutionRequest,
+    *,
+    deps: ProfileExecutionDeps,
+) -> DomainProfileRunResult:
+    """Execute least-privilege ``augur`` research, rubric verification, and typed projection."""
+    if deps.connectors:
+        _ = bind_profile_capabilities(profile, deps.connectors)
+        _ = build_profile_scoped_toolset(profile, deps.connectors)
+
+    run_cfg = ResearchRunConfig(
+        dossier_id=request.dossier_id,
+        query=request.query,
+        synthesizer_model=profile.synthesizer_model,
+        falsifier_model=profile.falsifier_model,
+        corpus_namespace=profile.corpus_namespace,
+        max_sources=profile.max_sources,
+        timeout_sec=profile.timeout_sec,
+    )
+    dossier = await run_epistemic_research(
+        run_cfg,
+        search_provider=deps.search_provider,
+        artifact_lake=deps.artifact_lake,
+        hybrid_index=deps.hybrid_index,
+        synthesizer_runtime_model=deps.synthesizer_runtime_model,
+        falsifier_runtime_model=deps.falsifier_runtime_model,
+    )
+    rubric_audit = evaluate_profile_rubric(profile, dossier)
+    if request.require_rubric_pass and not rubric_audit.passed:
+        failed_ids = ", ".join(
+            r.criterion_id for r in rubric_audit.criterion_results if not r.passed
+        )
+        msg = (
+            f"Profile '{profile.profile_id}' failed domain rubric audit "
+            f"(failed criteria: {failed_ids}) (INV-007)."
+        )
+        raise ValueError(msg)
+
+    domain_records = project_dossier_to_domain_records(profile, dossier)
+    envelopes = tuple(
+        project_domain_record_to_envelope(
+            rec,
+            profile_kind=profile.kind,
+            validated_at=request.validated_at,
+        )
+        for rec in domain_records
+    )
+    dry_run, cap_receipt = await _maybe_publish_capacities_draft(profile, dossier, request, deps)
+    return DomainProfileRunResult(
+        profile_id=profile.profile_id,
+        profile_kind=profile.kind,
+        dossier=dossier,
+        domain_records=domain_records,
+        core_envelopes=envelopes,
+        rubric_audit=rubric_audit,
+        capacities_dry_run=dry_run,
+        capacities_receipt=cap_receipt,
+    )
