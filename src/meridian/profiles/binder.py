@@ -20,6 +20,40 @@ type GuardedConnectorPort = Annotated[ConnectorPort, InstanceGuard(ConnectorPort
 type ConnectorPortSeq = Annotated[Sequence[GuardedConnectorPort], Field(max_length=64)]
 
 
+def _collect_connector_admitted_capabilities(
+    profile: DomainResearchProfile,
+    connector: ConnectorPort,
+    ceiling_rank: int,
+    allowed_names: frozenset[str],
+    seen_names: set[str],
+    admitted: list[BoundConnectorCapability],
+) -> None:
+    cid = connector.connector_id
+    for bound in connector.bind_capabilities():
+        spec = bound.spec
+        if spec.connector_id != cid:
+            msg = (
+                f"Connector '{cid}' bound capability '{spec.name}' with mismatched "
+                f"connector_id '{spec.connector_id}' in profile '{profile.profile_id}' "
+                "(INV-011)."
+            )
+            raise ValueError(msg)
+        if not admits_profile_capability_rank(
+            ceiling_rank,
+            spec.posture_rank,
+            spec.name in allowed_names,
+        ):
+            continue
+        if spec.name in seen_names:
+            msg = (
+                f"Duplicate capability '{spec.name}' bound across connectors in "
+                f"profile '{profile.profile_id}' (INV-006)."
+            )
+            raise ValueError(msg)
+        seen_names.add(spec.name)
+        admitted.append(bound)
+
+
 @jezz_callable
 def bind_profile_capabilities(
     profile: DomainResearchProfile,
@@ -29,31 +63,29 @@ def bind_profile_capabilities(
     ceiling_rank = posture_to_rank(profile.session_ceiling)
     allowed_connectors = frozenset(profile.allowed_connector_ids)
     allowed_names = frozenset(profile.allowed_capability_names)
+    seen_connector_ids: set[str] = set()
     seen_names: set[str] = set()
     admitted: list[BoundConnectorCapability] = []
 
     for connector in connectors:
-        if connector.connector_id not in allowed_connectors:
+        cid = connector.connector_id
+        if cid in seen_connector_ids:
+            msg = (
+                f"Duplicate connector_id '{cid}' registered across connectors in "
+                f"profile '{profile.profile_id}' (INV-011)."
+            )
+            raise ValueError(msg)
+        seen_connector_ids.add(cid)
+        if cid not in allowed_connectors:
             continue
-        for bound in connector.bind_capabilities():
-            spec = bound.spec
-            if spec.connector_id not in allowed_connectors:
-                continue
-            is_allowlisted = spec.name in allowed_names
-            if not admits_profile_capability_rank(
-                ceiling_rank,
-                spec.posture_rank,
-                is_allowlisted,
-            ):
-                continue
-            if spec.name in seen_names:
-                msg = (
-                    f"Duplicate capability '{spec.name}' bound across connectors in "
-                    f"profile '{profile.profile_id}' (INV-006)."
-                )
-                raise ValueError(msg)
-            seen_names.add(spec.name)
-            admitted.append(bound)
+        _collect_connector_admitted_capabilities(
+            profile,
+            connector,
+            ceiling_rank,
+            allowed_names,
+            seen_names,
+            admitted,
+        )
     return tuple(admitted)
 
 

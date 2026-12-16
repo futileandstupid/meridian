@@ -1,5 +1,7 @@
-"""Unit and Hypothesis property tests for ``meridian.profiles`` (INV-006..INV-007)."""
+"""Unit and Hypothesis property tests for ``meridian.profiles`` (INV-006..INV-007, 011)."""
 
+import asyncio
+import inspect
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -11,20 +13,26 @@ from augur.domain import (
     BoundConnectorCapability,
     BoundedHttpTimeoutSec,
     BoundedIngestBatchLimit,
+    ClaimDisposition,
     ConnectorCapabilitySpec,
     ConnectorPort,
+    EpistemicDossier,
+    FalsificationVerdict,
     FetchedDocument,
     MutationPosture,
     SearchQuery,
     SearchResultItem,
+    SynthesizedClaim,
     posture_to_rank,
 )
 from bedrock.domain import (
+    ArtifactWriteReceipt,
     BoundedSearchTopK,
     EmbeddingVectorTuple,
     HybridSearchHit,
     IndexedPassage,
     ProvenanceSpan,
+    compute_sha256_hex,
     parse_credential_vault_uri,
 )
 from bedrock.local import LocalCasArtifactLake, LocalSqliteStateStore
@@ -148,6 +156,35 @@ class _HermeticSearchProvider:
     ) -> FetchedDocument:
         _ = (url, timeout_sec)
         return self._doc
+
+
+class _SpySearchProvider:
+    """SearchProviderPort spy counting invocations and optionally sleeping with LCOM4 == 1."""
+
+    def __init__(self, counters: dict[str, int], sleep_sec: float = 0.0) -> None:
+        self._state: tuple[dict[str, int], float] = (counters, sleep_sec)
+
+    async def search(self, query: SearchQuery) -> tuple[SearchResultItem, ...]:
+        _ = query
+        counters, sleep_sec = self._state
+        counters["search"] = counters.get("search", 0) + 1
+        if sleep_sec > 0.0:
+            await asyncio.sleep(sleep_sec)
+        return ()
+
+    async def fetch(
+        self,
+        url: ShortText,
+        *,
+        timeout_sec: BoundedHttpTimeoutSec = 15,
+    ) -> FetchedDocument:
+        _ = (self._state, timeout_sec)
+        return FetchedDocument(
+            url=url,
+            title="Spy Doc",
+            content_text="Spy body.",
+            media_type="text/plain",
+        )
 
 
 class _InMemoryHybridIndex:
@@ -534,3 +571,152 @@ async def _assert_applied_capacities_and_rubric_rejection(
                 falsifier_runtime_model=falsifier_refuted,
             ),
         )
+
+
+def _build_single_claim_dossier(statement: str) -> EpistemicDossier:
+    blob = statement.encode("utf-8")
+    sha = compute_sha256_hex(blob)
+    receipt = ArtifactWriteReceipt(
+        artifact_uri=f"cas://sha256/{sha}",
+        sha256_hex=sha,
+        size_bytes=len(blob),
+        media_type="text/plain",
+    )
+    span = ProvenanceSpan(
+        artifact_uri=receipt.artifact_uri,
+        artifact_sha256=sha,
+        start_byte=0,
+        end_byte=len(blob),
+    )
+    return EpistemicDossier(
+        dossier_id="dos_inv011",
+        query="Severity and verdict probe",
+        synthesizer_model="google:gemini-3.8-flash",
+        falsifier_model="anthropic:claude-sonnet-4-6",
+        archived_artifacts=(receipt,),
+        claims=(
+            SynthesizedClaim(
+                claim_id="clm-1",
+                statement=statement,
+                confidence=0.9,
+                provenance_spans=(span,),
+            ),
+        ),
+        verdicts=(
+            FalsificationVerdict(
+                claim_id="clm-1",
+                reviewer_model="anthropic:claude-sonnet-4-6",
+                outcome=ClaimDisposition.SUPPORTED,
+                rationale="Verified.",
+            ),
+        ),
+    )
+
+
+def _assert_inv011_ownership_severity_and_verdict_guards() -> None:
+    dup_cid_1 = _StubConnector(
+        "feeds",
+        (_spec("feeds", "feeds_fetch_items", MutationPosture.READ_ONLY),),
+    )
+    dup_cid_2 = _StubConnector(
+        "feeds",
+        (_spec("feeds", "feeds_search_items", MutationPosture.READ_ONLY),),
+    )
+    with pytest.raises(ValueError, match="Duplicate connector_id"):
+        bind_profile_capabilities(SOFTWARE_ADVISORY_PROFILE, (dup_cid_1, dup_cid_2))
+
+    spoofing = _StubConnector(
+        "feeds",
+        (_spec("capacities", "capacities_publish_draft", MutationPosture.DRAFT_ONLY),),
+    )
+    with pytest.raises(ValueError, match="mismatched connector_id"):
+        bind_profile_capabilities(SOFTWARE_ADVISORY_PROFILE, (spoofing,))
+
+    for text, expected_sev in (
+        ("non-critical, low severity", AdvisorySeverity.LOW),
+        ("highlight allows routine update", AdvisorySeverity.INFO),
+        ("not high impact; medium exposure", AdvisorySeverity.MEDIUM),
+        ("without critical or no low findings", AdvisorySeverity.INFO),
+    ):
+        dossier = _build_single_claim_dossier(text)
+        records = project_dossier_to_domain_records(SOFTWARE_ADVISORY_PROFILE, dossier)
+        assert isinstance(records[0], SoftwareAdvisoryFinding)
+        assert records[0].severity == expected_sev
+
+    valid_dossier = _build_single_claim_dossier("High severity memory safety advisory.")
+    missing_verdict_dossier = valid_dossier.model_copy(update={"verdicts": ()})
+    with pytest.raises(ValueError):
+        evaluate_profile_rubric(SOFTWARE_ADVISORY_PROFILE, missing_verdict_dossier)
+    unwrapped_rubric = inspect.unwrap(evaluate_profile_rubric)
+    with pytest.raises(ValueError, match="missing FalsificationVerdict"):
+        unwrapped_rubric(SOFTWARE_ADVISORY_PROFILE, missing_verdict_dossier)
+
+
+async def test_inv011_connector_ownership_severity_verdict_and_preflight(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Binder blocks spoofing/dups; runner enforces word severity, verdicts, preflight, timeout."""
+    _assert_inv011_ownership_severity_and_verdict_guards()
+
+    counters: dict[str, int] = {}
+    lake = LocalCasArtifactLake(ContainedPath.from_parts(tmp_path, "inv011_lake"))
+    spy_deps = ProfileExecutionDeps(
+        search_provider=_SpySearchProvider(counters),
+        artifact_lake=lake,
+        hybrid_index=_InMemoryHybridIndex(),
+    )
+    readonly_profile = SOFTWARE_ADVISORY_PROFILE.model_copy(
+        update={"session_ceiling": MutationPosture.READ_ONLY}
+    )
+    for prof, req in (
+        (
+            SOFTWARE_ADVISORY_PROFILE,
+            ProfileExecutionRequest(
+                query="Missing capacities_config",
+                publish_to_capacities=True,
+                apply_capacities_write=True,
+            ),
+        ),
+        (
+            readonly_profile,
+            ProfileExecutionRequest(
+                query="Read-only posture forbids capacities publish",
+                publish_to_capacities=True,
+                apply_capacities_write=False,
+            ),
+        ),
+        (
+            SOFTWARE_ADVISORY_PROFILE,
+            ProfileExecutionRequest(
+                query="Apply without publish flag",
+                publish_to_capacities=False,
+                apply_capacities_write=True,
+            ),
+        ),
+    ):
+        with pytest.raises(ValueError):
+            await execute_domain_profile(prof, req, deps=spy_deps)
+        assert counters.get("search", 0) == 0
+
+    observed_deadlines: list[float | None] = []
+    real_timeout = asyncio.timeout
+
+    def _fast_timeout(delay: float | None) -> asyncio.Timeout:
+        observed_deadlines.append(delay)
+        return real_timeout(0.01)
+
+    short_profile = SOFTWARE_ADVISORY_PROFILE.model_copy(update={"timeout_sec": 2})
+    slow_deps = ProfileExecutionDeps(
+        search_provider=_SpySearchProvider(counters, sleep_sec=0.2),
+        artifact_lake=lake,
+        hybrid_index=_InMemoryHybridIndex(),
+    )
+    monkeypatch.setattr(asyncio, "timeout", _fast_timeout)
+    with pytest.raises(TimeoutError):
+        await execute_domain_profile(
+            short_profile,
+            ProfileExecutionRequest(query="Slow run"),
+            deps=slow_deps,
+        )
+    assert observed_deadlines[0] == 6.0

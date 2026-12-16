@@ -1,7 +1,7 @@
 """PocketCasts READ_ONLY ConnectorPort with vault URI auth and Alloy drift quarantine (INV-005)."""
 
 import asyncio
-import math
+import re
 import time
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
@@ -64,6 +64,8 @@ from meridian.connectors.feeds import (
     validate_public_feed_url,
 )
 from meridian.domain.bounds import (
+    MAX_BACKOFF_DELAY_MS,
+    MIN_BACKOFF_DELAY_MS,
     BoundedBackoffDelayMs,
     BoundedFeedItemLimit,
     BoundedHttpTimeoutSec,
@@ -87,6 +89,7 @@ _STREAM_CHUNK_BYTES: Final[int] = 16_384
 _MAX_HTTP_ATTEMPTS: Final[int] = 3
 _CAS_MAX_ATTEMPTS: Final[int] = 4
 _RETRYABLE_STATUS_CODES: Final[frozenset[int]] = frozenset({429, 503})
+_RFC9110_DELTA_SECONDS_RE: Final[re.Pattern[str]] = re.compile(r"^[0-9]+$", flags=re.ASCII)
 
 
 class PocketCastsEpisodeFilter(StrEnum):
@@ -209,6 +212,14 @@ class _PersistedEpisodeWatermark(BaseModel):
 
 
 @dataclass(frozen=True)
+class _StagedEpisodeWatermark:
+    state_key: IdentifierStr
+    watermark: _PersistedEpisodeWatermark
+    payload_bytes: bytes
+    expected_version: NonNegativeInt
+
+
+@dataclass(frozen=True)
 class _PocketCastsRuntimeCtx:
     config: PocketCastsConnectorConfig
     state_store: OperationalStatePort
@@ -230,24 +241,20 @@ def compute_pocketcasts_retry_delay_ms(
     attempt: PositiveInt = 1,
     base_backoff_ms: NonNegativeInt = 250,
 ) -> BoundedBackoffDelayMs:
-    """Compute bounded retry delay in ``[100, 60000]`` ms, clamping ``+inf`` to ``60000``."""
+    """Compute bounded retry delay in ``[100, 60000]`` ms from strict RFC 9110 delta-seconds."""
     shift = min(attempt - 1, 10)
     fallback_ms = clamp_backoff_delay_ms(base_backoff_ms * (1 << shift))
-    if retry_after_header is None or not retry_after_header.strip():
+    if retry_after_header is None:
         return fallback_ms
-    try:
-        parsed_sec = float(retry_after_header.strip())
-    except ValueError:
+    stripped = retry_after_header.strip()
+    if _RFC9110_DELTA_SECONDS_RE.fullmatch(stripped) is None:
         return fallback_ms
-    if math.isnan(parsed_sec):
-        return fallback_ms
-    if math.isinf(parsed_sec):
-        return 60_000 if parsed_sec > 0.0 else 100
-    if parsed_sec <= 0.0:
-        return 100
-    if parsed_sec >= 60.0:
-        return 60_000
-    return clamp_backoff_delay_ms(max(0, int(parsed_sec * 1000.0)))
+    unpadded = stripped.lstrip("0")
+    if not unpadded:
+        return MIN_BACKOFF_DELAY_MS
+    if len(unpadded) > 2:
+        return MAX_BACKOFF_DELAY_MS
+    return clamp_backoff_delay_ms(min(MAX_BACKOFF_DELAY_MS, int(unpadded) * 1_000))
 
 
 def _strict_str_field(mapping: Mapping[str, FeedJsonValue], key: str) -> str | None:
@@ -484,45 +491,87 @@ def _episode_state_key(episode_uuid: str) -> IdentifierStr:
     return f"pc_ep_{compute_sha256_hex(episode_uuid.encode('utf-8'))[:24]}"
 
 
-def _update_episode_watermark_if_changed(
+def _try_parse_episode_watermark(payload_bytes: bytes) -> _PersistedEpisodeWatermark | None:
+    try:
+        return _PersistedEpisodeWatermark.model_validate_json(payload_bytes.decode("utf-8"))
+    except UnicodeDecodeError, ValidationError, ValueError:
+        return None
+
+
+def _stage_episode_watermark_if_changed(
     state_store: OperationalStatePort,
+    staged_by_key: dict[IdentifierStr, _StagedEpisodeWatermark],
     episode_uuid: str,
     listen_status: PocketCastsListenStatus,
     played_up_to_sec: int,
 ) -> bool:
     state_key = _episode_state_key(episode_uuid)
-    now_ms = max(0, int(time.time() * 1000))
+    target_wm = _PersistedEpisodeWatermark(
+        listen_status=listen_status,
+        played_up_to_sec=max(0, played_up_to_sec),
+    )
+    prior_staged = staged_by_key.get(state_key)
+    if prior_staged is not None:
+        if prior_staged.watermark == target_wm:
+            return False
+        expected_ver = prior_staged.expected_version
+    else:
+        existing = state_store.get_state(_POCKETCASTS_WATERMARK_NAMESPACE, state_key)
+        expected_ver = existing.version if existing is not None else 0
+        if (
+            existing is not None
+            and _try_parse_episode_watermark(existing.payload_bytes) == target_wm
+        ):
+            return False
+    staged_by_key[state_key] = _StagedEpisodeWatermark(
+        state_key=state_key,
+        watermark=target_wm,
+        payload_bytes=target_wm.model_dump_json().encode("utf-8"),
+        expected_version=expected_ver,
+    )
+    return True
+
+
+def _commit_staged_episode_watermark(
+    state_store: OperationalStatePort,
+    staged: _StagedEpisodeWatermark,
+    now_ms: int,
+) -> None:
+    expected_ver = staged.expected_version
     budget = LoopBudget(max_steps=_CAS_MAX_ATTEMPTS)
     attempt = 0
     while attempt < _CAS_MAX_ATTEMPTS:
         budget.tick()
         attempt += 1
-        existing = state_store.get_state(_POCKETCASTS_WATERMARK_NAMESPACE, state_key)
-        expected_ver = 0
-        if existing is not None:
-            prior = _PersistedEpisodeWatermark.model_validate_json(
-                existing.payload_bytes.decode("utf-8")
-            )
-            if prior.listen_status == listen_status and prior.played_up_to_sec == played_up_to_sec:
-                return False
-            expected_ver = existing.version
-        updated = _PersistedEpisodeWatermark(
-            listen_status=listen_status,
-            played_up_to_sec=max(0, played_up_to_sec),
-        )
         try:
             state_store.put_state_cas(
                 _POCKETCASTS_WATERMARK_NAMESPACE,
-                state_key,
-                updated.model_dump_json().encode("utf-8"),
+                staged.state_key,
+                staged.payload_bytes,
                 expected_version=expected_ver,
                 updated_at_epoch_ms=now_ms,
             )
-            return True
+            return
         except CasConflictError:
             if attempt >= _CAS_MAX_ATTEMPTS:
                 raise
-    return False
+            latest = state_store.get_state(_POCKETCASTS_WATERMARK_NAMESPACE, staged.state_key)
+            if latest is not None and _try_parse_episode_watermark(latest.payload_bytes) == (
+                staged.watermark
+            ):
+                return
+            expected_ver = latest.version if latest is not None else 0
+
+
+def _commit_all_staged_watermarks(
+    state_store: OperationalStatePort,
+    staged_by_key: Mapping[IdentifierStr, _StagedEpisodeWatermark],
+) -> None:
+    if not staged_by_key:
+        return
+    now_ms = max(0, int(time.time() * 1000))
+    for staged in staged_by_key.values():
+        _commit_staged_episode_watermark(state_store, staged, now_ms)
 
 
 def _filter_default_listen_status(mode: PocketCastsEpisodeFilter) -> PocketCastsListenStatus:
@@ -708,6 +757,7 @@ class PocketCastsVerticalConnector:
         default_status = _filter_default_listen_status(filter_mode)
         validated: list[ValidatedCoreEnvelope] = []
         quarantined: list[MalformedQuarantine] = []
+        staged_by_key: dict[IdentifierStr, _StagedEpisodeWatermark] = {}
         for item in entries:
             if len(validated) >= effective_cap:
                 break
@@ -718,8 +768,9 @@ class PocketCastsVerticalConnector:
             )
             if isinstance(disp, ValidatedCoreEnvelope):
                 rec = PocketCastsEpisodeRecord.from_core_event(disp.core_event)
-                if _update_episode_watermark_if_changed(
+                if _stage_episode_watermark_if_changed(
                     self._ctx.state_store,
+                    staged_by_key,
                     rec.episode_uuid,
                     rec.listen_status,
                     progress_sec,
@@ -727,10 +778,12 @@ class PocketCastsVerticalConnector:
                     validated.append(disp)
                 continue
             quarantined.append(disp)
-        return PocketCastsIngestBatchReport(
+        report = PocketCastsIngestBatchReport(
             validated_envelopes=tuple(validated),
             quarantined_items=tuple(quarantined),
         )
+        _commit_all_staged_watermarks(self._ctx.state_store, staged_by_key)
+        return report
 
     @jezz_callable
     async def ingest_batch(

@@ -1,5 +1,6 @@
-"""Domain research profile runner, rubric verifier, and typed record projector (INV-006..007)."""
+"""Domain research profile runner, rubric verifier, and typed projector (INV-006..007, 011)."""
 
+import asyncio
 import re
 from typing import Annotated, Final
 
@@ -60,6 +61,16 @@ type GuardedHybridIndex = Annotated[HybridIndexPort, InstanceGuard(HybridIndexPo
 _ADVISORY_ID_RE: Final[re.Pattern[str]] = re.compile(
     r"\b(?:CVE-\d{4}-\d{4,7}|GHSA-[0-9a-z]{4}-[0-9a-z]{4}-[0-9a-z]{4})\b",
     flags=re.IGNORECASE,
+)
+_NEGATED_SEVERITY_RE: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:not|non|no|without)[\s-]+(?:critical|high|medium|low)\b",
+    flags=re.IGNORECASE,
+)
+_SEVERITY_WORD_PATTERNS: Final[tuple[tuple[re.Pattern[str], AdvisorySeverity], ...]] = (
+    (re.compile(r"\bcritical\b", flags=re.IGNORECASE), AdvisorySeverity.CRITICAL),
+    (re.compile(r"\bhigh\b", flags=re.IGNORECASE), AdvisorySeverity.HIGH),
+    (re.compile(r"\bmedium\b", flags=re.IGNORECASE), AdvisorySeverity.MEDIUM),
+    (re.compile(r"\blow\b", flags=re.IGNORECASE), AdvisorySeverity.LOW),
 )
 
 
@@ -129,12 +140,35 @@ def _evaluate_single_criterion(
             criterion_id=criterion.criterion_id,
             passed=True,
             detail=detail[:1024],
+            require_zero_refuted_claims=criterion.require_zero_refuted_claims,
         )
     return DomainRubricCriterionResult(
         criterion_id=criterion.criterion_id,
         passed=False,
         detail=("Failed: " + "; ".join(failures))[:1024],
+        require_zero_refuted_claims=criterion.require_zero_refuted_claims,
     )
+
+
+def _partition_verdict_claims(
+    dossier: EpistemicDossier,
+) -> tuple[list[SynthesizedClaim], list[SynthesizedClaim]]:
+    verdict_by_claim = {v.claim_id: v for v in dossier.verdicts}
+    supported: list[SynthesizedClaim] = []
+    refuted: list[SynthesizedClaim] = []
+    for claim in dossier.claims:
+        verdict = verdict_by_claim.get(claim.claim_id)
+        if verdict is None:
+            msg = (
+                f"EpistemicDossier '{dossier.dossier_id}' is missing FalsificationVerdict "
+                f"for claim_id '{claim.claim_id}' (INV-011)."
+            )
+            raise ValueError(msg)
+        if verdict.outcome == ClaimDisposition.SUPPORTED:
+            supported.append(claim)
+        elif verdict.outcome == ClaimDisposition.REFUTED:
+            refuted.append(claim)
+    return supported, refuted
 
 
 @jezz_callable
@@ -143,17 +177,7 @@ def evaluate_profile_rubric(
     dossier: EpistemicDossier,
 ) -> DomainRubricAuditReport:
     """Audit ``dossier`` claims, falsification verdicts, and artifacts against ``profile``."""
-    verdict_by_claim = {v.claim_id: v for v in dossier.verdicts}
-    supported = [
-        c
-        for c in dossier.claims
-        if verdict_by_claim[c.claim_id].outcome == ClaimDisposition.SUPPORTED
-    ]
-    refuted = [
-        c
-        for c in dossier.claims
-        if verdict_by_claim[c.claim_id].outcome == ClaimDisposition.REFUTED
-    ]
+    supported, refuted = _partition_verdict_claims(dossier)
     distinct_artifacts = {s.artifact_uri for c in dossier.claims for s in c.provenance_spans}
     combined_text = " ".join(c.statement.lower() for c in dossier.claims)
 
@@ -178,14 +202,9 @@ def evaluate_profile_rubric(
 
 
 def _infer_advisory_severity(statement: str) -> AdvisorySeverity:
-    lowered = statement.lower()
-    for token, sev in (
-        ("critical", AdvisorySeverity.CRITICAL),
-        ("high", AdvisorySeverity.HIGH),
-        ("medium", AdvisorySeverity.MEDIUM),
-        ("low", AdvisorySeverity.LOW),
-    ):
-        if token in lowered:
+    sanitized = _NEGATED_SEVERITY_RE.sub(" ", statement)
+    for pattern, sev in _SEVERITY_WORD_PATTERNS:
+        if pattern.search(sanitized) is not None:
             return sev
     return AdvisorySeverity.INFO
 
@@ -251,14 +270,19 @@ def project_dossier_to_domain_records(
     )
 
 
-async def _maybe_publish_capacities_draft(
+def _preflight_capacities_publish(
     profile: DomainResearchProfile,
-    dossier: EpistemicDossier,
     request: ProfileExecutionRequest,
     deps: ProfileExecutionDeps,
-) -> tuple[bool, CapacitiesDraftPublishReceipt | None]:
-    if not (request.publish_to_capacities and request.apply_capacities_write):
-        return True, None
+) -> None:
+    if request.apply_capacities_write and not request.publish_to_capacities:
+        msg = (
+            "ProfileExecutionRequest with apply_capacities_write=True requires "
+            "publish_to_capacities=True (INV-011)."
+        )
+        raise ValueError(msg)
+    if not request.publish_to_capacities:
+        return
     can_publish = "capacities" in profile.allowed_connector_ids and admits_profile_capability_rank(
         posture_to_rank(profile.session_ceiling),
         1,
@@ -267,13 +291,31 @@ async def _maybe_publish_capacities_draft(
     if not can_publish:
         msg = (
             f"Profile '{profile.profile_id}' posture/allowlist forbids Capacities draft "
-            "publication (INV-006)."
+            "publication (INV-006, INV-011)."
         )
         raise ValueError(msg)
+    if request.apply_capacities_write and (
+        deps.capacities_config is None or deps.state_store is None
+    ):
+        msg = (
+            "Applied Capacities draft publication requires 'capacities_config' and "
+            "'state_store' in ProfileExecutionDeps (INV-011)."
+        )
+        raise ValueError(msg)
+
+
+async def _maybe_publish_capacities_draft(
+    profile: DomainResearchProfile,
+    dossier: EpistemicDossier,
+    request: ProfileExecutionRequest,
+    deps: ProfileExecutionDeps,
+) -> tuple[bool, CapacitiesDraftPublishReceipt | None]:
+    if not (request.publish_to_capacities and request.apply_capacities_write):
+        return True, None
     if deps.capacities_config is None or deps.state_store is None:
         msg = (
             "Applied Capacities draft publication requires 'capacities_config' and "
-            "'state_store' in ProfileExecutionDeps."
+            "'state_store' in ProfileExecutionDeps (INV-011)."
         )
         raise ValueError(msg)
     receipt = await publish_dossier_to_capacities(
@@ -287,18 +329,11 @@ async def _maybe_publish_capacities_draft(
     return False, receipt
 
 
-@jezz_callable
-async def execute_domain_profile(
+async def _run_and_project_domain_profile(
     profile: DomainResearchProfile,
     request: ProfileExecutionRequest,
-    *,
     deps: ProfileExecutionDeps,
 ) -> DomainProfileRunResult:
-    """Execute least-privilege ``augur`` research, rubric verification, and typed projection."""
-    if deps.connectors:
-        _ = bind_profile_capabilities(profile, deps.connectors)
-        _ = build_profile_scoped_toolset(profile, deps.connectors)
-
     run_cfg = ResearchRunConfig(
         dossier_id=request.dossier_id,
         query=request.query,
@@ -347,3 +382,19 @@ async def execute_domain_profile(
         capacities_dry_run=dry_run,
         capacities_receipt=cap_receipt,
     )
+
+
+@jezz_callable
+async def execute_domain_profile(
+    profile: DomainResearchProfile,
+    request: ProfileExecutionRequest,
+    *,
+    deps: ProfileExecutionDeps,
+) -> DomainProfileRunResult:
+    """Execute least-privilege ``augur`` research, rubric verification, and typed projection."""
+    async with asyncio.timeout(float(profile.timeout_sec) * 3.0):
+        _preflight_capacities_publish(profile, request, deps)
+        if deps.connectors:
+            _ = bind_profile_capabilities(profile, deps.connectors)
+            _ = build_profile_scoped_toolset(profile, deps.connectors)
+        return await _run_and_project_domain_profile(profile, request, deps)

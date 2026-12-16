@@ -1,9 +1,12 @@
-"""Unit and Hypothesis property tests for ``meridian.gateway`` (INV-008)."""
+"""Unit and Hypothesis property tests for ``meridian.gateway`` (INV-008, 012)."""
 
+import argparse
+import asyncio
+import inspect
 import io
 import shutil
 import tempfile
-from collections.abc import Sequence
+from collections.abc import Awaitable, Sequence
 from pathlib import Path
 
 import httpx
@@ -37,16 +40,20 @@ from jezz.codes.polyglot_ir import InspectedUnit
 from jezz.guards import ContainedPath, FiniteFloat, IdentifierStr, NonNegativeInt, ShortText
 from jezz.secrets import DEFAULT_AGENT_REASON
 from mcp.server.mcpserver import MCPServer
-from pydantic import SecretStr
+from mcp.server.mcpserver.exceptions import ToolError
+from pydantic import SecretStr, ValidationError
 from pydantic_ai.models.test import TestModel
 
 from meridian.connectors import FeedConnectorConfig, FeedVerticalConnector
 from meridian.domain import DomainProfileRunResult
 from meridian.gateway import (
+    CapacitiesTomlSection,
+    FeedsTomlSection,
     McpConnectorIngestReport,
     McpProfilesCatalogReport,
     MeridianCliDependencies,
     MeridianMcpDependencies,
+    PocketCastsTomlSection,
     atomic_write_contained_text,
     build_meridian_mcp_server,
     resolve_vertical_connectors,
@@ -87,20 +94,28 @@ class _HermeticVault:
 
 
 class _HermeticSearch:
-    """SearchProviderPort double with LCOM4 == 1 and optional injected fault."""
+    """SearchProviderPort double with LCOM4 == 1 and optional injected fault or delay."""
 
-    def __init__(self, body_text: str, fault: Exception | None = None) -> None:
-        self._state: tuple[str, Exception | None] = (body_text, fault)
+    def __init__(
+        self,
+        body_text: str,
+        fault: Exception | None = None,
+        sleep_sec: float = 0.0,
+    ) -> None:
+        self._state: tuple[str, Exception | None, float] = (body_text, fault, sleep_sec)
 
     async def search(self, query: SearchQuery) -> tuple[SearchResultItem, ...]:
         _ = query
-        if self._state[1] is not None:
-            raise self._state[1]
+        body, fault, sleep_sec = self._state
+        if sleep_sec > 0.0:
+            await asyncio.sleep(sleep_sec)
+        if fault is not None:
+            raise fault
         return (
             SearchResultItem(
                 url="https://advisories.example.com/gw",
                 title="Gateway Source",
-                snippet=self._state[0][:80],
+                snippet=body[:80],
             ),
         )
 
@@ -154,31 +169,37 @@ class _InMemoryIndex:
 class _GatedWriteStubConnector:
     """ConnectorPort exposing READ_ONLY, DRAFT_ONLY, and GATED_WRITE tools for pruning checks."""
 
-    def __init__(self, cid: str) -> None:
-        self._cid: str = cid
+    def __init__(
+        self,
+        cid: str,
+        ingest_fault: Exception | None = None,
+        ingest_sleep_sec: float = 0.0,
+    ) -> None:
+        self._state: tuple[str, Exception | None, float] = (cid, ingest_fault, ingest_sleep_sec)
 
     @property
     def connector_id(self) -> IdentifierStr:
-        return self._cid
+        return self._state[0]
 
     def capability_specs(self) -> tuple[ConnectorCapabilitySpec, ...]:
+        cid = self._state[0]
         return (
             ConnectorCapabilitySpec(
-                connector_id=self._cid,
+                connector_id=cid,
                 name="stub_read_lookup",
                 description="Read lookup.",
                 posture=MutationPosture.READ_ONLY,
                 posture_rank=posture_to_rank(MutationPosture.READ_ONLY),
             ),
             ConnectorCapabilitySpec(
-                connector_id=self._cid,
+                connector_id=cid,
                 name="stub_stage_draft",
                 description="Draft stage.",
                 posture=MutationPosture.DRAFT_ONLY,
                 posture_rank=posture_to_rank(MutationPosture.DRAFT_ONLY),
             ),
             ConnectorCapabilitySpec(
-                connector_id=self._cid,
+                connector_id=cid,
                 name="stub_gated_write",
                 description="Gated write that MCP must prune.",
                 posture=MutationPosture.GATED_WRITE,
@@ -187,7 +208,7 @@ class _GatedWriteStubConnector:
         )
 
     def bind_capabilities(self) -> tuple[BoundConnectorCapability, ...]:
-        cid = self._cid
+        cid = self._state[0]
 
         def _handler() -> dict[str, str]:
             return {"cid": cid}
@@ -201,7 +222,12 @@ class _GatedWriteStubConnector:
         *,
         limit: BoundedIngestBatchLimit = 50,
     ) -> tuple[ValidatedCoreEnvelope, ...]:
-        _ = (self._cid, limit)
+        _ = limit
+        _cid, fault, sleep_sec = self._state
+        if sleep_sec > 0.0:
+            await asyncio.sleep(sleep_sec)
+        if fault is not None:
+            raise fault
         return ()
 
 
@@ -466,6 +492,7 @@ def test_cli_exception_exit_codes_across_mandated_error_types(tmp_path: Path) ->
         RuntimeError("runtime abort"),
         CasConflictError("cas version mismatch"),
         httpx.ConnectError("network unreachable"),
+        KeyError("unmapped_lookup_key"),
     ):
         deps = _build_cli_research_deps(tmp_path, search_fault=fault)
         rc, _, err = _run_cli_capture(
@@ -475,6 +502,105 @@ def test_cli_exception_exit_codes_across_mandated_error_types(tmp_path: Path) ->
         )
         assert rc == 1
         assert "meridian error:" in err
+
+
+def _assert_inv012_toml_bounds_and_cli_exit_mapping(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    with pytest.raises(ValidationError):
+        FeedsTomlSection(timeout_sec=0)
+    with pytest.raises(ValidationError):
+        FeedsTomlSection(item_limit_per_feed=0)
+    with pytest.raises(ValidationError):
+        PocketCastsTomlSection(timeout_sec=0)
+    with pytest.raises(ValidationError):
+        PocketCastsTomlSection(item_limit=0)
+    with pytest.raises(ValidationError):
+        CapacitiesTomlSection(timeout_sec=0)
+
+    rc_help, _, _ = _run_cli_capture(("--help",), tmp_path)
+    assert rc_help == 0
+    rc_bad_flag, _, _ = _run_cli_capture(("--unknown-flag",), tmp_path)
+    assert rc_bad_flag == 2
+
+    base_deps = _build_cli_research_deps(tmp_path)
+    unwrapped_cli = inspect.unwrap(run_meridian_cli)
+    for invalid_timeout in (float("nan"), float("inf"), float("-inf"), 0.0, -2.5):
+        bad_deps = base_deps.model_copy(update={"cli_timeout_sec": invalid_timeout})
+        out_buf = io.StringIO()
+        err_buf = io.StringIO()
+        rc_bad = unwrapped_cli(
+            ("run-profile", "--profile", "software_advisory", "--query", "nan deadline"),
+            stdout=out_buf,
+            stderr=err_buf,
+            workspace_root=tmp_path,
+            deps=bad_deps,
+        )
+        assert rc_bad == 1
+        assert "timeout_sec must be finite" in err_buf.getvalue()
+
+    def _parse_exit_none(_self: argparse.ArgumentParser, _args: list[str]) -> argparse.Namespace:
+        raise SystemExit(None)
+
+    monkeypatch.setattr(argparse.ArgumentParser, "parse_args", _parse_exit_none)
+    rc_none, _, _ = _run_cli_capture(("list-profiles",), tmp_path)
+    assert rc_none == 0
+
+
+async def test_inv012_cli_deadlines_exit_codes_mcp_timeouts_and_toml_bounds(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """CLI rejects non-finite timeouts and SystemExit(None)->0; MCP enforces 120s ToolError."""
+    with monkeypatch.context() as parse_ctx:
+        _assert_inv012_toml_bounds_and_cli_exit_mapping(tmp_path, parse_ctx)
+
+    mcp_ws = ContainedPath.from_parts(tmp_path, "mcp_inv012").resolved_path
+    key_err_server = build_meridian_mcp_server(
+        mcp_ws,
+        connectors=(_GatedWriteStubConnector("stub_fault", ingest_fault=KeyError("missing_k")),),
+        runtime_deps=MeridianMcpDependencies(
+            search_provider=_HermeticSearch("body", fault=KeyError("missing_search_k")),
+            artifact_lake=LocalCasArtifactLake(ContainedPath.from_parts(tmp_path, "mcp_lake")),
+            hybrid_index=_InMemoryIndex(),
+            state_store=LocalSqliteStateStore(ContainedPath.from_parts(tmp_path, "mcp_state.db")),
+        ),
+    )
+    with pytest.raises(ToolError):
+        await key_err_server.call_tool("meridian_ingest_vertical", {"connector_id": "stub_fault"})
+    with pytest.raises(ToolError):
+        await key_err_server.call_tool(
+            "meridian_run_profile",
+            {"profile_id": "software_advisory", "query": "KeyError conversion"},
+        )
+
+    observed_timeouts: list[float | None] = []
+    real_wait_for = asyncio.wait_for
+
+    async def _fast_wait_for[T](fut: Awaitable[T], timeout: float | None) -> T:
+        observed_timeouts.append(timeout)
+        return await real_wait_for(fut, timeout=0.01)
+
+    slow_server = build_meridian_mcp_server(
+        mcp_ws,
+        connectors=(_GatedWriteStubConnector("stub_slow", ingest_sleep_sec=0.2),),
+        runtime_deps=MeridianMcpDependencies(
+            search_provider=_HermeticSearch("body", sleep_sec=0.2),
+            artifact_lake=LocalCasArtifactLake(ContainedPath.from_parts(tmp_path, "mcp_lake2")),
+            hybrid_index=_InMemoryIndex(),
+            state_store=LocalSqliteStateStore(ContainedPath.from_parts(tmp_path, "mcp_state2.db")),
+        ),
+    )
+    monkeypatch.setattr(asyncio, "wait_for", _fast_wait_for)
+    with pytest.raises(ToolError, match="timed out"):
+        await slow_server.call_tool("meridian_ingest_vertical", {"connector_id": "stub_slow"})
+    with pytest.raises(ToolError, match="timed out"):
+        await slow_server.call_tool(
+            "meridian_run_profile",
+            {"profile_id": "software_advisory", "query": "Timeout conversion"},
+        )
+    assert observed_timeouts == [120.0, 120.0]
 
 
 def test_transactional_two_file_sealer_rollback_and_positive_seal(tmp_path: Path) -> None:

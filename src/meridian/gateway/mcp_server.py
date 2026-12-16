@@ -6,7 +6,6 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Annotated, Final
 
-import httpx
 from alloy.domain import ValidatedCoreEnvelope
 from augur.connectors import CapacitiesConnectorConfig
 from augur.domain import (
@@ -44,7 +43,7 @@ from jezz.secrets import GuardedSecretProvider
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
-from pydantic import AliasChoices, BaseModel, Field, ValidationError
+from pydantic import AliasChoices, BaseModel, Field
 
 from meridian.connectors import (
     FeedConnectorConfig,
@@ -54,7 +53,12 @@ from meridian.connectors import (
     PocketCastsConnectorConfig,
     PocketCastsVerticalConnector,
 )
-from meridian.domain import DomainProfileRunResult, DomainResearchProfile
+from meridian.domain import (
+    BoundedFeedItemLimit,
+    BoundedHttpTimeoutSec,
+    DomainProfileRunResult,
+    DomainResearchProfile,
+)
 from meridian.profiles import (
     ProfileExecutionDeps,
     ProfileExecutionRequest,
@@ -72,6 +76,7 @@ type GuardedIndexPort = Annotated[HybridIndexPort, InstanceGuard(HybridIndexPort
 
 DEFAULT_CONNECTORS_TOML_REL: Final[str] = ".meridian/connectors.toml"
 _SERVER_VERSION: Final[str] = "0.1.0"
+_MCP_HANDLER_TIMEOUT_SEC: Final[float] = 120.0
 _INSTRUCTIONS: Final[str] = (
     "Meridian Domain Research Profiles & Vertical Connector Hub. Exposes least-privilege "
     "domain research profiles (software_advisory, personal_synthesis, media_feeds) and "
@@ -107,8 +112,8 @@ class FeedsTomlSection(BaseModel):
         WIRE_TUPLE_VALIDATOR,
         Field(max_length=64),
     ] = Field(default=(), validation_alias=AliasChoices("urls", "feed_urls"))
-    timeout_sec: NonNegativeInt = 15
-    item_limit_per_feed: NonNegativeInt = 25
+    timeout_sec: BoundedHttpTimeoutSec = 15
+    item_limit_per_feed: BoundedFeedItemLimit = 25
 
 
 class PocketCastsTomlSection(BaseModel):
@@ -121,8 +126,8 @@ class PocketCastsTomlSection(BaseModel):
         validation_alias=AliasChoices("credential_uri", "credential_ref"),
     )
     base_url: HttpUrlStr = "https://api.pocketcasts.com"
-    timeout_sec: NonNegativeInt = 15
-    item_limit: NonNegativeInt = 25
+    timeout_sec: BoundedHttpTimeoutSec = 15
+    item_limit: BoundedFeedItemLimit = 25
     base_backoff_ms: NonNegativeInt = 250
 
 
@@ -137,7 +142,7 @@ class CapacitiesTomlSection(BaseModel):
         validation_alias=AliasChoices("credential_uri", "credential_ref"),
     )
     base_url: HttpUrlStr = "https://api.capacities.io"
-    timeout_sec: NonNegativeInt = 15
+    timeout_sec: BoundedHttpTimeoutSec = 15
 
 
 class MeridianConnectorsToml(BaseModel):
@@ -368,9 +373,18 @@ async def _execute_mcp_profile_tool(
     try:
         profile = get_builtin_profile(profile_id)
         deps = _build_mcp_profile_deps(anchor, connectors, runtime_deps)
-        return await execute_domain_profile(profile, request, deps=deps)
-    except (ValidationError, ValueError, TypeError, OSError, RuntimeError, httpx.HTTPError) as exc:
-        raise ToolError(str(exc)) from exc
+        return await asyncio.wait_for(
+            execute_domain_profile(profile, request, deps=deps),
+            timeout=_MCP_HANDLER_TIMEOUT_SEC,
+        )
+    except ToolError:
+        raise
+    except TimeoutError as exc:
+        msg = f"Meridian MCP profile tool '{profile_id}' timed out after 120.0s."
+        raise ToolError(msg) from exc
+    except Exception as exc:
+        detail = str(exc).strip() or type(exc).__name__
+        raise ToolError(detail) from exc
 
 
 async def _execute_mcp_vertical_ingest(
@@ -384,9 +398,18 @@ async def _execute_mcp_vertical_ingest(
         msg = f"Unknown connector_id '{connector_id}'. Registered connectors: {known}."
         raise ToolError(msg)
     try:
-        envelopes = await connector.ingest_batch(limit=limit)
-    except (ValidationError, ValueError, TypeError, OSError, RuntimeError, httpx.HTTPError) as exc:
-        raise ToolError(str(exc)) from exc
+        envelopes = await asyncio.wait_for(
+            connector.ingest_batch(limit=limit),
+            timeout=_MCP_HANDLER_TIMEOUT_SEC,
+        )
+    except ToolError:
+        raise
+    except TimeoutError as exc:
+        msg = f"Meridian MCP vertical ingest '{connector_id}' timed out after 120.0s."
+        raise ToolError(msg) from exc
+    except Exception as exc:
+        detail = str(exc).strip() or type(exc).__name__
+        raise ToolError(detail) from exc
     return McpConnectorIngestReport(
         connector_id=connector.connector_id,
         envelopes_ingested=len(envelopes),
