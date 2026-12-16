@@ -1,0 +1,536 @@
+"""Unit and Hypothesis property tests for ``meridian.profiles`` (INV-006..INV-007)."""
+
+from collections.abc import Sequence
+from pathlib import Path
+
+import httpx
+import pytest
+from alloy.domain import ValidatedCoreEnvelope
+from augur.connectors import CapacitiesConnector, CapacitiesConnectorConfig
+from augur.domain import (
+    BoundConnectorCapability,
+    BoundedHttpTimeoutSec,
+    BoundedIngestBatchLimit,
+    ConnectorCapabilitySpec,
+    ConnectorPort,
+    FetchedDocument,
+    MutationPosture,
+    SearchQuery,
+    SearchResultItem,
+    posture_to_rank,
+)
+from bedrock.domain import (
+    BoundedSearchTopK,
+    EmbeddingVectorTuple,
+    HybridSearchHit,
+    IndexedPassage,
+    ProvenanceSpan,
+    parse_credential_vault_uri,
+)
+from bedrock.local import LocalCasArtifactLake, LocalSqliteStateStore
+from hypothesis import given
+from hypothesis import strategies as st
+from jezz.guards import ContainedPath, FiniteFloat, IdentifierStr, NonNegativeInt, ShortText
+from jezz.secrets import DEFAULT_AGENT_REASON
+from pydantic import SecretStr
+from pydantic_ai.models.test import TestModel
+
+from meridian.connectors import (
+    FeedConnectorConfig,
+    FeedVerticalConnector,
+    PocketCastsConnectorConfig,
+    PocketCastsVerticalConnector,
+)
+from meridian.domain import (
+    AdvisorySeverity,
+    CrossContextKnowledgeNote,
+    DomainProfileKind,
+    DomainResearchProfile,
+    DomainRubricCriterion,
+    MediaEpisodeSynthesisNote,
+    SoftwareAdvisoryFinding,
+    admits_profile_capability_rank,
+)
+from meridian.profiles import (
+    MEDIA_FEEDS_PROFILE,
+    PERSONAL_SYNTHESIS_PROFILE,
+    SOFTWARE_ADVISORY_PROFILE,
+    ProfileExecutionDeps,
+    ProfileExecutionRequest,
+    bind_profile_capabilities,
+    build_profile_scoped_toolset,
+    evaluate_profile_rubric,
+    execute_domain_profile,
+    get_builtin_profile,
+    list_admitted_capability_names,
+    list_builtin_profiles,
+    project_dossier_to_domain_records,
+)
+
+
+class _HermeticVault:
+    """Hermetic SecretProviderPort test double with LCOM4 == 1 shared state."""
+
+    def __init__(self, secrets_map: dict[str, str]) -> None:
+        self._secrets: dict[str, str] = dict(secrets_map)
+
+    def resolve_uri(
+        self,
+        ref_uri: ShortText,
+        /,
+        *,
+        reason: ShortText = DEFAULT_AGENT_REASON,
+    ) -> SecretStr:
+        _ = reason
+        return SecretStr(self._secrets[ref_uri])
+
+
+class _StubConnector:
+    """Configurable ConnectorPort stub with LCOM4 == 1 shared tuple state."""
+
+    def __init__(
+        self,
+        cid: IdentifierStr,
+        specs: tuple[ConnectorCapabilitySpec, ...],
+    ) -> None:
+        self._state: tuple[str, tuple[ConnectorCapabilitySpec, ...]] = (cid, specs)
+
+    @property
+    def connector_id(self) -> IdentifierStr:
+        return self._state[0]
+
+    def capability_specs(self) -> tuple[ConnectorCapabilitySpec, ...]:
+        return self._state[1]
+
+    def bind_capabilities(self) -> tuple[BoundConnectorCapability, ...]:
+        cid = self._state[0]
+
+        def _noop() -> dict[str, str]:
+            return {"connector": cid}
+
+        return tuple(BoundConnectorCapability(spec=sp, handler=_noop) for sp in self._state[1])
+
+    async def ingest_batch(
+        self,
+        *,
+        limit: BoundedIngestBatchLimit = 50,
+    ) -> tuple[ValidatedCoreEnvelope, ...]:
+        _ = (self._state, limit)
+        return ()
+
+
+class _HermeticSearchProvider:
+    """In-memory SearchProviderPort double with LCOM4 == 1."""
+
+    def __init__(self, doc_url: str, doc_title: str, doc_body: str) -> None:
+        self._doc: FetchedDocument = FetchedDocument(
+            url=doc_url,
+            title=doc_title,
+            content_text=doc_body,
+            media_type="text/plain",
+        )
+
+    async def search(self, query: SearchQuery) -> tuple[SearchResultItem, ...]:
+        _ = query
+        return (
+            SearchResultItem(
+                url=self._doc.url,
+                title=self._doc.title,
+                snippet=self._doc.content_text[:120],
+            ),
+        )
+
+    async def fetch(
+        self,
+        url: ShortText,
+        *,
+        timeout_sec: BoundedHttpTimeoutSec = 15,
+    ) -> FetchedDocument:
+        _ = (url, timeout_sec)
+        return self._doc
+
+
+class _InMemoryHybridIndex:
+    """In-memory HybridIndexPort double with LCOM4 == 1."""
+
+    def __init__(self) -> None:
+        self._rows: list[IndexedPassage] = []
+
+    def upsert_passages(self, passages: Sequence[IndexedPassage]) -> NonNegativeInt:
+        self._rows.extend(passages)
+        return len(passages)
+
+    def search_hybrid(
+        self,
+        corpus_namespace: IdentifierStr,
+        query_text: ShortText,
+        *,
+        query_embedding: EmbeddingVectorTuple = (),
+        top_k: BoundedSearchTopK = 10,
+        lexical_weight: FiniteFloat = 0.5,
+    ) -> tuple[HybridSearchHit, ...]:
+        _ = (query_text, query_embedding, lexical_weight)
+        matched = [p for p in self._rows if p.corpus_namespace == corpus_namespace][:top_k]
+        return tuple(
+            HybridSearchHit(
+                passage=p,
+                lexical_score=1.0,
+                vector_score=0.0,
+                fused_score=1.0,
+            )
+            for p in matched
+        )
+
+
+def _spec(
+    cid: str,
+    name: str,
+    posture: MutationPosture,
+) -> ConnectorCapabilitySpec:
+    return ConnectorCapabilitySpec(
+        connector_id=cid,
+        name=name,
+        description=f"Stub capability {name} on {cid}.",
+        posture=posture,
+        posture_rank=posture_to_rank(posture),
+    )
+
+
+def _build_full_connector_fleet(tmp_path: Path) -> tuple[ConnectorPort, ...]:
+    state_store = LocalSqliteStateStore(ContainedPath.from_parts(tmp_path, "fleet_state.db"))
+    vault = _HermeticVault(
+        {
+            "env://PC_TOKEN": "pc-tok",
+            "env://CAP_TOKEN": "cap-tok",
+        }
+    )
+    feeds_conn = FeedVerticalConnector(
+        FeedConnectorConfig.from_unclamped(feed_urls=("https://feeds.example.com/rss.xml",)),
+        state_store=state_store,
+    )
+    pc_conn = PocketCastsVerticalConnector(
+        PocketCastsConnectorConfig.from_unclamped(
+            credential_ref=parse_credential_vault_uri("env://PC_TOKEN"),
+        ),
+        state_store=state_store,
+        secret_provider=vault,
+    )
+    cap_conn = CapacitiesConnector(
+        CapacitiesConnectorConfig.from_unclamped(
+            space_id="space-test-01",
+            credential_ref=parse_credential_vault_uri("env://CAP_TOKEN"),
+        ),
+        state_store=state_store,
+        secret_provider=vault,
+    )
+    firefox_stub = _StubConnector(
+        "firefox",
+        (
+            _spec("firefox", "firefox_search_places", MutationPosture.READ_ONLY),
+            _spec("firefox", "firefox_list_open_tabs", MutationPosture.READ_ONLY),
+        ),
+    )
+    discord_stub = _StubConnector(
+        "discord",
+        (
+            _spec("discord", "discord_read_channel_messages", MutationPosture.READ_ONLY),
+            _spec("discord", "discord_search_channel_messages", MutationPosture.READ_ONLY),
+            _spec("discord", "discord_stage_draft", MutationPosture.DRAFT_ONLY),
+            _spec("discord", "discord_post_message", MutationPosture.GATED_WRITE),
+        ),
+    )
+    proton_stub = _StubConnector(
+        "proton_bridge",
+        (
+            _spec("proton_bridge", "proton_list_messages", MutationPosture.READ_ONLY),
+            _spec("proton_bridge", "proton_search_messages", MutationPosture.READ_ONLY),
+            _spec("proton_bridge", "proton_create_draft", MutationPosture.DRAFT_ONLY),
+        ),
+    )
+    return (feeds_conn, pc_conn, cap_conn, firefox_stub, discord_stub, proton_stub)
+
+
+def _assert_personal_and_media_pruning(connectors: Sequence[ConnectorPort]) -> None:
+    pers_bound = bind_profile_capabilities(PERSONAL_SYNTHESIS_PROFILE, connectors)
+    pers_cids = {b.spec.connector_id for b in pers_bound}
+    pers_names = {b.spec.name for b in pers_bound}
+    assert pers_cids == {"firefox", "discord", "proton_bridge", "capacities"}
+    assert "feeds" not in pers_cids
+    assert "pocketcasts" not in pers_cids
+    assert "discord_post_message" not in pers_names
+    assert "discord_stage_draft" not in pers_names
+    assert "capacities_patch_object" not in pers_names
+
+    media_bound = bind_profile_capabilities(MEDIA_FEEDS_PROFILE, connectors)
+    media_cids = {b.spec.connector_id for b in media_bound}
+    media_names = {b.spec.name for b in media_bound}
+    assert media_cids == {"feeds", "pocketcasts", "capacities"}
+    assert "firefox" not in media_cids
+    assert "discord" not in media_cids
+    assert "proton_bridge" not in media_cids
+    assert "capacities_patch_object" not in media_names
+
+
+def test_least_privilege_binding_and_three_builtin_profiles(tmp_path: Path) -> None:
+    """Undeclared connectors and gated-write capabilities are unreachable per profile (INV-006)."""
+    builtins = list_builtin_profiles()
+    assert tuple(p.profile_id for p in builtins) == (
+        "software_advisory",
+        "personal_synthesis",
+        "media_feeds",
+    )
+    assert get_builtin_profile("software_advisory") == SOFTWARE_ADVISORY_PROFILE
+    assert get_builtin_profile("personal_synthesis") == PERSONAL_SYNTHESIS_PROFILE
+    assert get_builtin_profile("media_feeds") == MEDIA_FEEDS_PROFILE
+    with pytest.raises(ValueError, match="Unknown Meridian DomainResearchProfile"):
+        get_builtin_profile("nonexistent_profile")
+
+    connectors = _build_full_connector_fleet(tmp_path)
+    adv_bound = bind_profile_capabilities(SOFTWARE_ADVISORY_PROFILE, connectors)
+    adv_cids = {b.spec.connector_id for b in adv_bound}
+    adv_names = set(list_admitted_capability_names(SOFTWARE_ADVISORY_PROFILE, connectors))
+    assert adv_cids == {"feeds", "firefox", "capacities"}
+    assert "discord" not in adv_cids
+    assert "proton_bridge" not in adv_cids
+    assert "pocketcasts" not in adv_cids
+    assert "capacities_patch_object" not in adv_names
+    assert "capacities_publish_draft" in adv_names
+    _ = build_profile_scoped_toolset(SOFTWARE_ADVISORY_PROFILE, connectors)
+
+    _assert_personal_and_media_pruning(connectors)
+
+    dup_a = _StubConnector(
+        "feeds",
+        (_spec("feeds", "feeds_fetch_items", MutationPosture.READ_ONLY),),
+    )
+    dup_b = _StubConnector(
+        "firefox",
+        (_spec("firefox", "feeds_fetch_items", MutationPosture.READ_ONLY),),
+    )
+    with pytest.raises(ValueError, match="Duplicate capability"):
+        bind_profile_capabilities(SOFTWARE_ADVISORY_PROFILE, (dup_a, dup_b))
+
+
+@given(
+    ceiling=st.sampled_from(
+        (MutationPosture.READ_ONLY, MutationPosture.DRAFT_ONLY, MutationPosture.GATED_WRITE)
+    ),
+    allowed_cids=st.lists(
+        st.sampled_from(("c_alpha", "c_beta", "c_gamma")),
+        min_size=1,
+        max_size=3,
+        unique=True,
+    ),
+    allowed_tools=st.lists(
+        st.sampled_from(("tool_ro", "tool_draft", "tool_write", "tool_other")),
+        min_size=1,
+        max_size=4,
+        unique=True,
+    ),
+)
+def test_hypothesis_least_privilege_profile_capability_pruning(
+    ceiling: MutationPosture,
+    allowed_cids: list[str],
+    allowed_tools: list[str],
+) -> None:
+    """Property: bind_profile_capabilities admits iff connector and Z3 rank predicate hold."""
+    profile = DomainResearchProfile(
+        profile_id="prop_profile",
+        kind=DomainProfileKind.SOFTWARE_ADVISORY,
+        title="Hypothesis Least Privilege Profile",
+        description="Property test profile verifying connector and posture pruning.",
+        session_ceiling=ceiling,
+        allowed_connector_ids=tuple(allowed_cids),
+        allowed_capability_names=tuple(allowed_tools),
+        rubric_criteria=(
+            DomainRubricCriterion(
+                criterion_id="c1",
+                description="At least one supported claim.",
+            ),
+        ),
+    )
+    connectors = (
+        _StubConnector(
+            "c_alpha",
+            (
+                _spec("c_alpha", "tool_ro", MutationPosture.READ_ONLY),
+                _spec("c_alpha", "tool_draft", MutationPosture.DRAFT_ONLY),
+            ),
+        ),
+        _StubConnector(
+            "c_beta",
+            (_spec("c_beta", "tool_write", MutationPosture.GATED_WRITE),),
+        ),
+        _StubConnector(
+            "c_unlisted",
+            (_spec("c_unlisted", "tool_other", MutationPosture.READ_ONLY),),
+        ),
+    )
+    admitted = bind_profile_capabilities(profile, connectors)
+    ceiling_rank = posture_to_rank(ceiling)
+    expected_names: list[str] = []
+    for conn in connectors:
+        if conn.connector_id not in allowed_cids:
+            continue
+        for sp in conn.capability_specs():
+            if admits_profile_capability_rank(
+                ceiling_rank,
+                sp.posture_rank,
+                sp.name in allowed_tools,
+            ):
+                expected_names.append(sp.name)
+    assert [b.spec.name for b in admitted] == expected_names
+
+
+async def test_execute_all_three_profiles_dry_run_and_applied_capacities(tmp_path: Path) -> None:
+    """execute_domain_profile runs augur research, rubric audit, projection, and draft stage."""
+    lake = LocalCasArtifactLake(ContainedPath.from_parts(tmp_path, "cas_lake"))
+    state_store = LocalSqliteStateStore(ContainedPath.from_parts(tmp_path, "run_state.db"))
+    doc_text = (
+        "Critical CVE-2026-4242 memory corruption in libexample < 2.4.1 requires immediate "
+        "upgrade to 2.4.1 across production services."
+    )
+    expected_receipt = lake.put_blob(doc_text.encode("utf-8"), media_type="text/plain")
+    span = ProvenanceSpan(
+        artifact_uri=expected_receipt.artifact_uri,
+        artifact_sha256=expected_receipt.sha256_hex,
+        start_byte=0,
+        end_byte=expected_receipt.size_bytes,
+    )
+    synth_model = TestModel(
+        custom_output_args={
+            "claims": [
+                {
+                    "claim_id": "clm-adv-1",
+                    "statement": doc_text,
+                    "confidence": 0.92,
+                    "provenance_spans": [span.model_dump()],
+                }
+            ]
+        }
+    )
+    falsifier_ok = TestModel(
+        custom_output_args={
+            "outcome": "supported",
+            "rationale": "Exact byte-span match verified in archived advisory.",
+            "contradicting_spans": [],
+        }
+    )
+    search = _HermeticSearchProvider(
+        "https://advisories.example.com/CVE-2026-4242",
+        "CVE-2026-4242 Advisory",
+        doc_text,
+    )
+
+    for profile in list_builtin_profiles():
+        deps = ProfileExecutionDeps(
+            search_provider=search,
+            artifact_lake=lake,
+            hybrid_index=_InMemoryHybridIndex(),
+            synthesizer_runtime_model=synth_model,
+            falsifier_runtime_model=falsifier_ok,
+        )
+        res = await execute_domain_profile(
+            profile,
+            ProfileExecutionRequest(
+                query="Analyze CVE-2026-4242 impact",
+                dossier_id=f"dos_{profile.profile_id}",
+                publish_to_capacities=True,
+                apply_capacities_write=False,
+            ),
+            deps=deps,
+        )
+        assert res.rubric_audit.passed is True
+        assert res.capacities_dry_run is True
+        assert res.capacities_receipt is None
+        assert len(res.domain_records) == 1
+        assert len(res.core_envelopes) == 1
+        _assert_typed_record_matches_kind(profile.kind, res.domain_records[0])
+
+    await _assert_applied_capacities_and_rubric_rejection(
+        lake,
+        state_store,
+        search,
+        synth_model,
+        falsifier_ok,
+    )
+
+
+def _assert_typed_record_matches_kind(kind: DomainProfileKind, record: object) -> None:
+    if kind == DomainProfileKind.SOFTWARE_ADVISORY:
+        assert isinstance(record, SoftwareAdvisoryFinding)
+        assert record.advisory_id == "CVE-2026-4242"
+        assert record.severity == AdvisorySeverity.CRITICAL
+        return
+    if kind == DomainProfileKind.PERSONAL_SYNTHESIS:
+        assert isinstance(record, CrossContextKnowledgeNote)
+        return
+    assert isinstance(record, MediaEpisodeSynthesisNote)
+
+
+async def _assert_applied_capacities_and_rubric_rejection(
+    lake: LocalCasArtifactLake,
+    state_store: LocalSqliteStateStore,
+    search: _HermeticSearchProvider,
+    synth_model: TestModel,
+    falsifier_ok: TestModel,
+) -> None:
+    def _cap_handler(request: httpx.Request) -> httpx.Response:
+        assert request.method == "POST"
+        return httpx.Response(200, json={"id": "cap-obj-900"})
+
+    vault = _HermeticVault({"env://CAP_BEARER": "cap-secret"})
+    cap_cfg = CapacitiesConnectorConfig.from_unclamped(
+        space_id="space-meridian-01",
+        credential_ref=parse_credential_vault_uri("env://CAP_BEARER"),
+    )
+    async with httpx.AsyncClient(transport=httpx.MockTransport(_cap_handler)) as cap_http:
+        applied_res = await execute_domain_profile(
+            SOFTWARE_ADVISORY_PROFILE,
+            ProfileExecutionRequest(
+                query="Publish advisory draft",
+                dossier_id="dos_applied_cap",
+                publish_to_capacities=True,
+                apply_capacities_write=True,
+            ),
+            deps=ProfileExecutionDeps(
+                search_provider=search,
+                artifact_lake=lake,
+                hybrid_index=_InMemoryHybridIndex(),
+                capacities_config=cap_cfg,
+                state_store=state_store,
+                secret_provider=vault,
+                capacities_http_client=cap_http,
+                synthesizer_runtime_model=synth_model,
+                falsifier_runtime_model=falsifier_ok,
+            ),
+        )
+        assert applied_res.capacities_dry_run is False
+        assert applied_res.capacities_receipt is not None
+        assert applied_res.capacities_receipt.remote_object_id == "cap-obj-900"
+        assert evaluate_profile_rubric(SOFTWARE_ADVISORY_PROFILE, applied_res.dossier).passed
+        projected = project_dossier_to_domain_records(
+            SOFTWARE_ADVISORY_PROFILE,
+            applied_res.dossier,
+        )
+        assert len(projected) == 1
+
+    falsifier_refuted = TestModel(
+        custom_output_args={
+            "outcome": "refuted",
+            "rationale": "Contradicted by source.",
+            "contradicting_spans": [],
+        }
+    )
+    with pytest.raises(ValueError, match="failed domain rubric"):
+        await execute_domain_profile(
+            SOFTWARE_ADVISORY_PROFILE,
+            ProfileExecutionRequest(query="Refuted run", dossier_id="dos_refuted"),
+            deps=ProfileExecutionDeps(
+                search_provider=search,
+                artifact_lake=lake,
+                hybrid_index=_InMemoryHybridIndex(),
+                synthesizer_runtime_model=synth_model,
+                falsifier_runtime_model=falsifier_refuted,
+            ),
+        )

@@ -26,7 +26,7 @@
       "max_modules": 35,
       "public_symbol_count": 20,
       "breaker_count": 9,
-      "topological_rank": 0,
+      "topological_rank": 1,
       "redline_status": "existing"
     },
     {
@@ -39,7 +39,20 @@
       "max_modules": 35,
       "public_symbol_count": 17,
       "breaker_count": 14,
-      "topological_rank": 1,
+      "topological_rank": 2,
+      "redline_status": "existing"
+    },
+    {
+      "room_id": "meridian/profiles",
+      "label": "profiles",
+      "member_id": ".",
+      "language": "python",
+      "wall_rating": "compartment_wall",
+      "module_count": 4,
+      "max_modules": 35,
+      "public_symbol_count": 10,
+      "breaker_count": 10,
+      "topological_rank": 0,
       "redline_status": "existing"
     }
   ],
@@ -66,9 +79,30 @@
       "thickness_px": 2
     },
     {
+      "wall_id": "wall:meridian/profiles:envelope",
+      "room_id": "meridian/profiles",
+      "adjacent_room_id": "",
+      "rating": "compartment_wall",
+      "thickness_px": 2
+    },
+    {
       "wall_id": "wall:meridian/connectors|meridian/domain",
       "room_id": "meridian/connectors",
       "adjacent_room_id": "meridian/domain",
+      "rating": "compartment_wall",
+      "thickness_px": 2
+    },
+    {
+      "wall_id": "wall:meridian/connectors|meridian/profiles",
+      "room_id": "meridian/connectors",
+      "adjacent_room_id": "meridian/profiles",
+      "rating": "compartment_wall",
+      "thickness_px": 2
+    },
+    {
+      "wall_id": "wall:meridian/domain|meridian/profiles",
+      "room_id": "meridian/domain",
+      "adjacent_room_id": "meridian/profiles",
       "rating": "compartment_wall",
       "thickness_px": 2
     }
@@ -507,8 +541,144 @@
       "redline_status": "existing"
     },
     {
+      "pin_id": "meridian/profiles::in:ConnectorPortSeq",
+      "room_id": "meridian/profiles",
+      "symbol_name": "ConnectorPortSeq",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/profiles::in:GuardedConnectorPort",
+      "room_id": "meridian/profiles",
+      "symbol_name": "GuardedConnectorPort",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/profiles::in:MEDIA_FEEDS_PROFILE",
+      "room_id": "meridian/profiles",
+      "symbol_name": "MEDIA_FEEDS_PROFILE",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/profiles::in:PERSONAL_SYNTHESIS_PROFILE",
+      "room_id": "meridian/profiles",
+      "symbol_name": "PERSONAL_SYNTHESIS_PROFILE",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/profiles::in:ProfileExecutionDeps",
+      "room_id": "meridian/profiles",
+      "symbol_name": "ProfileExecutionDeps",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/profiles::in:ProfileExecutionRequest",
+      "room_id": "meridian/profiles",
+      "symbol_name": "ProfileExecutionRequest",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/profiles::in:SOFTWARE_ADVISORY_PROFILE",
+      "room_id": "meridian/profiles",
+      "symbol_name": "SOFTWARE_ADVISORY_PROFILE",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/profiles::in:bind_profile_capabilities",
+      "room_id": "meridian/profiles",
+      "symbol_name": "bind_profile_capabilities",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/profiles::in:build_profile_scoped_toolset",
+      "room_id": "meridian/profiles",
+      "symbol_name": "build_profile_scoped_toolset",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/profiles::in:evaluate_profile_rubric",
+      "room_id": "meridian/profiles",
+      "symbol_name": "evaluate_profile_rubric",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/profiles::in:execute_domain_profile",
+      "room_id": "meridian/profiles",
+      "symbol_name": "execute_domain_profile",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/profiles::in:get_builtin_profile",
+      "room_id": "meridian/profiles",
+      "symbol_name": "get_builtin_profile",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/profiles::in:list_admitted_capability_names",
+      "room_id": "meridian/profiles",
+      "symbol_name": "list_admitted_capability_names",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/profiles::in:list_builtin_profiles",
+      "room_id": "meridian/profiles",
+      "symbol_name": "list_builtin_profiles",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/profiles::in:project_dossier_to_domain_records",
+      "room_id": "meridian/profiles",
+      "symbol_name": "project_dossier_to_domain_records",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
       "pin_id": "meridian/connectors::out:meridian/domain",
       "room_id": "meridian/connectors",
+      "symbol_name": "out->meridian/domain",
+      "direction": "outbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/profiles::out:meridian/connectors",
+      "room_id": "meridian/profiles",
+      "symbol_name": "out->meridian/connectors",
+      "direction": "outbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/profiles::out:meridian/domain",
+      "room_id": "meridian/profiles",
       "symbol_name": "out->meridian/domain",
       "direction": "outbound_port",
       "has_circuit_breaker": true,
@@ -653,6 +823,66 @@
       "room_id": "meridian/domain",
       "symbol_name": "project_domain_record_to_envelope",
       "guard_kind": "jezz_callable"
+    },
+    {
+      "breaker_id": "meridian/profiles::cb:ProfileExecutionDeps",
+      "room_id": "meridian/profiles",
+      "symbol_name": "ProfileExecutionDeps",
+      "guard_kind": "strict_schema"
+    },
+    {
+      "breaker_id": "meridian/profiles::cb:ProfileExecutionRequest",
+      "room_id": "meridian/profiles",
+      "symbol_name": "ProfileExecutionRequest",
+      "guard_kind": "strict_schema"
+    },
+    {
+      "breaker_id": "meridian/profiles::cb:bind_profile_capabilities",
+      "room_id": "meridian/profiles",
+      "symbol_name": "bind_profile_capabilities",
+      "guard_kind": "jezz_callable"
+    },
+    {
+      "breaker_id": "meridian/profiles::cb:build_profile_scoped_toolset",
+      "room_id": "meridian/profiles",
+      "symbol_name": "build_profile_scoped_toolset",
+      "guard_kind": "jezz_callable"
+    },
+    {
+      "breaker_id": "meridian/profiles::cb:evaluate_profile_rubric",
+      "room_id": "meridian/profiles",
+      "symbol_name": "evaluate_profile_rubric",
+      "guard_kind": "jezz_callable"
+    },
+    {
+      "breaker_id": "meridian/profiles::cb:execute_domain_profile",
+      "room_id": "meridian/profiles",
+      "symbol_name": "execute_domain_profile",
+      "guard_kind": "jezz_callable"
+    },
+    {
+      "breaker_id": "meridian/profiles::cb:get_builtin_profile",
+      "room_id": "meridian/profiles",
+      "symbol_name": "get_builtin_profile",
+      "guard_kind": "jezz_callable"
+    },
+    {
+      "breaker_id": "meridian/profiles::cb:list_admitted_capability_names",
+      "room_id": "meridian/profiles",
+      "symbol_name": "list_admitted_capability_names",
+      "guard_kind": "jezz_callable"
+    },
+    {
+      "breaker_id": "meridian/profiles::cb:list_builtin_profiles",
+      "room_id": "meridian/profiles",
+      "symbol_name": "list_builtin_profiles",
+      "guard_kind": "jezz_callable"
+    },
+    {
+      "breaker_id": "meridian/profiles::cb:project_dossier_to_domain_records",
+      "room_id": "meridian/profiles",
+      "symbol_name": "project_dossier_to_domain_records",
+      "guard_kind": "jezz_callable"
     }
   ],
   "buses": [
@@ -667,6 +897,33 @@
         "clamp_http_timeout_sec"
       ],
       "call_count": 20,
+      "has_breaker_guard": true,
+      "redline_status": "existing"
+    },
+    {
+      "bus_id": "meridian/profiles->meridian/connectors",
+      "source_room": "meridian/profiles",
+      "target_room": "meridian/connectors",
+      "port_symbols": [],
+      "call_count": 0,
+      "has_breaker_guard": true,
+      "redline_status": "existing"
+    },
+    {
+      "bus_id": "meridian/profiles->meridian/domain",
+      "source_room": "meridian/profiles",
+      "target_room": "meridian/domain",
+      "port_symbols": [
+        "CrossContextKnowledgeNote",
+        "DomainProfileRunResult",
+        "DomainRubricAuditReport",
+        "DomainRubricCriterionResult",
+        "MediaEpisodeSynthesisNote",
+        "SoftwareAdvisoryFinding",
+        "admits_profile_capability_rank",
+        "project_domain_record_to_envelope"
+      ],
+      "call_count": 9,
       "has_breaker_guard": true,
       "redline_status": "existing"
     }
@@ -783,9 +1040,44 @@
       "kind": "external_package",
       "target_name": "pydantic",
       "redline_status": "existing"
+    },
+    {
+      "riser_id": "meridian/profiles=>riser:external_package:alloy",
+      "room_id": "meridian/profiles",
+      "kind": "external_package",
+      "target_name": "alloy",
+      "redline_status": "existing"
+    },
+    {
+      "riser_id": "meridian/profiles=>riser:external_package:augur",
+      "room_id": "meridian/profiles",
+      "kind": "external_package",
+      "target_name": "augur",
+      "redline_status": "existing"
+    },
+    {
+      "riser_id": "meridian/profiles=>riser:external_package:bedrock",
+      "room_id": "meridian/profiles",
+      "kind": "external_package",
+      "target_name": "bedrock",
+      "redline_status": "existing"
+    },
+    {
+      "riser_id": "meridian/profiles=>riser:external_package:jezz",
+      "room_id": "meridian/profiles",
+      "kind": "external_package",
+      "target_name": "jezz",
+      "redline_status": "existing"
+    },
+    {
+      "riser_id": "meridian/profiles=>riser:external_package:pydantic",
+      "room_id": "meridian/profiles",
+      "kind": "external_package",
+      "target_name": "pydantic",
+      "redline_status": "existing"
     }
   ],
   "invariant_pins": [],
   "redlines": [],
-  "netlist_digest": "sha256:60e1847762a605b9bfb8a9d2ae2b98e866d19952383fbba76ac06b2031022044"
+  "netlist_digest": "sha256:7388119dc378ca99ddcc0e289c3b2356f11724bd4bdee3d75b6fb065b50a4aec"
 }
