@@ -1,0 +1,492 @@
+"""Unit and Hypothesis property tests for ``meridian.domain.schemas`` (INV-001..INV-003)."""
+
+import ast
+from pathlib import Path
+
+import pytest
+from augur.connectors import CapacitiesDraftMode, CapacitiesDraftPublishReceipt
+from augur.domain import (
+    ClaimDisposition,
+    EpistemicDossier,
+    FalsificationVerdict,
+    MutationPosture,
+    SynthesizedClaim,
+)
+from bedrock.domain import ArtifactWriteReceipt, ProvenanceSpan, compute_sha256_hex
+from hypothesis import given
+from hypothesis import strategies as st
+from jezz.guards import ContainedPath
+from pydantic import ValidationError
+
+from meridian.domain.schemas import (
+    AdvisorySeverity,
+    CrossContextKnowledgeNote,
+    DomainProfileKind,
+    DomainProfileRunResult,
+    DomainResearchProfile,
+    DomainRubricAuditReport,
+    DomainRubricCriterion,
+    DomainRubricCriterionResult,
+    DomainSynthesisCoreRecord,
+    MediaEpisodeSynthesisNote,
+    SoftwareAdvisoryFinding,
+    project_domain_record_to_envelope,
+)
+
+_FORBIDDEN_DOMAIN_IMPORT_ROOTS: frozenset[str] = frozenset({"httpx", "xml", "mcp"})
+
+
+def _build_fixture_dossier() -> tuple[EpistemicDossier, ProvenanceSpan]:
+    raw_blob = b"CVE-2026-4242 affects example-lib <2.1.0; upgrade to 2.1.0 immediately."
+    digest = compute_sha256_hex(raw_blob)
+    receipt = ArtifactWriteReceipt(
+        artifact_uri=f"cas://sha256/{digest}",
+        sha256_hex=digest,
+        size_bytes=len(raw_blob),
+        media_type="text/plain",
+    )
+    span = ProvenanceSpan(
+        artifact_uri=receipt.artifact_uri,
+        artifact_sha256=digest,
+        start_byte=0,
+        end_byte=len(raw_blob),
+    )
+    claim = SynthesizedClaim(
+        claim_id="CLM-01",
+        statement="CVE-2026-4242 requires upgrading example-lib to 2.1.0.",
+        confidence=0.95,
+        provenance_spans=(span,),
+    )
+    verdict = FalsificationVerdict(
+        claim_id="CLM-01",
+        reviewer_model="anthropic:claude-sonnet-4-6",
+        outcome=ClaimDisposition.SUPPORTED,
+        rationale="Archived advisory text directly confirms affected range and fix.",
+    )
+    dossier = EpistemicDossier(
+        dossier_id="DOS-DOMAIN-01",
+        query="Evaluate CVE-2026-4242 impact on example-lib",
+        synthesizer_model="google:gemini-3.8-flash",
+        falsifier_model="anthropic:claude-sonnet-4-6",
+        archived_artifacts=(receipt,),
+        claims=(claim,),
+        verdicts=(verdict,),
+    )
+    return dossier, span
+
+
+def _build_default_criterion() -> DomainRubricCriterion:
+    return DomainRubricCriterion(
+        criterion_id="RUB-01",
+        description="Require at least one high-confidence supported claim with zero refutations.",
+        min_supported_claims=1,
+        min_distinct_artifacts=1,
+        min_confidence=0.7,
+        require_zero_refuted_claims=True,
+    )
+
+
+def test_domain_compartment_has_zero_httpx_xml_or_mcp_imports() -> None:
+    """meridian.domain remains pure and never imports httpx, xml, or mcp."""
+    repo_root = Path(__file__).resolve().parents[1]
+    domain_dir = ContainedPath.from_parts(repo_root, "src/meridian/domain").resolved_path
+    py_files = sorted(domain_dir.glob("*.py"))
+    assert len(py_files) >= 3
+    for py_file in py_files:
+        tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=py_file.name)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                roots = {alias.name.split(".", maxsplit=1)[0] for alias in node.names}
+                assert roots.isdisjoint(_FORBIDDEN_DOMAIN_IMPORT_ROOTS)
+            if isinstance(node, ast.ImportFrom) and node.module is not None:
+                root = node.module.split(".", maxsplit=1)[0]
+                assert root not in _FORBIDDEN_DOMAIN_IMPORT_ROOTS
+
+
+def test_domain_research_profile_invariants_and_typed_outputs() -> None:
+    """DomainResearchProfile enforces allowlists, distinct model families, and span closure."""
+    dossier, span = _build_fixture_dossier()
+    criterion = _build_default_criterion()
+
+    profile = DomainResearchProfile(
+        profile_id="software_advisory",
+        kind=DomainProfileKind.SOFTWARE_ADVISORY,
+        title="Software Architecture & Security Advisory Research",
+        description="Evaluates CVEs, GHSA advisories, and dependency breaking changes.",
+        session_ceiling=MutationPosture.READ_ONLY,
+        allowed_connector_ids=("feeds", "capacities"),
+        allowed_capability_names=("feeds_fetch_items", "capacities_search_objects"),
+        synthesizer_model="google:gemini-3.8-flash",
+        falsifier_model="anthropic:claude-sonnet-4-6",
+        rubric_criteria=(criterion,),
+    )
+    assert profile.kind == DomainProfileKind.SOFTWARE_ADVISORY
+    assert profile.default_capacities_mode == CapacitiesDraftMode.MARKDOWN_OBJECT
+
+    with pytest.raises(ValidationError):
+        DomainResearchProfile(
+            profile_id="empty_connectors",
+            kind=DomainProfileKind.SOFTWARE_ADVISORY,
+            title="Invalid Profile",
+            description="Empty connector allowlist must fail.",
+            session_ceiling=MutationPosture.READ_ONLY,
+            allowed_connector_ids=(),
+            allowed_capability_names=("feeds_fetch_items",),
+            rubric_criteria=(criterion,),
+        )
+
+    with pytest.raises(ValidationError):
+        DomainResearchProfile(
+            profile_id="empty_capabilities",
+            kind=DomainProfileKind.SOFTWARE_ADVISORY,
+            title="Invalid Profile",
+            description="Empty capability allowlist must fail.",
+            session_ceiling=MutationPosture.READ_ONLY,
+            allowed_connector_ids=("feeds",),
+            allowed_capability_names=(),
+            rubric_criteria=(criterion,),
+        )
+
+    with pytest.raises(ValidationError):
+        DomainResearchProfile(
+            profile_id="dup_connectors",
+            kind=DomainProfileKind.SOFTWARE_ADVISORY,
+            title="Duplicate Connector Profile",
+            description="Duplicate connector IDs must fail.",
+            session_ceiling=MutationPosture.READ_ONLY,
+            allowed_connector_ids=("feeds", "feeds"),
+            allowed_capability_names=("feeds_fetch_items",),
+            rubric_criteria=(criterion,),
+        )
+
+    finding = SoftwareAdvisoryFinding(
+        finding_id="ADV-01",
+        claim_id="CLM-01",
+        advisory_id="CVE-2026-4242",
+        package_or_component="example-lib",
+        affected_version_range="<2.1.0",
+        severity=AdvisorySeverity.HIGH,
+        summary="Upgrade example-lib to 2.1.0.",
+        remediation="Pin example-lib>=2.1.0 in pyproject.toml.",
+        confidence=0.95,
+        provenance_spans=(span,),
+    )
+    envelope = project_domain_record_to_envelope(
+        finding,
+        profile_kind=DomainProfileKind.SOFTWARE_ADVISORY,
+    )
+    rehydrated = DomainSynthesisCoreRecord.from_core_event(envelope.core_event)
+    assert rehydrated.record_id == "ADV-01"
+    assert rehydrated.profile_kind == DomainProfileKind.SOFTWARE_ADVISORY
+
+    audit = DomainRubricAuditReport(
+        profile_id="software_advisory",
+        passed=True,
+        supported_claim_count=1,
+        refuted_claim_count=0,
+        distinct_artifact_count=1,
+        criterion_results=(
+            DomainRubricCriterionResult(
+                criterion_id="RUB-01",
+                passed=True,
+                detail="1 supported claim >= 1 required.",
+            ),
+        ),
+    )
+    run_result = DomainProfileRunResult(
+        profile_id="software_advisory",
+        profile_kind=DomainProfileKind.SOFTWARE_ADVISORY,
+        dossier=dossier,
+        domain_records=(finding,),
+        core_envelopes=(envelope,),
+        rubric_audit=audit,
+    )
+    assert run_result.rubric_audit.passed is True
+    assert run_result.capacities_receipt is None
+
+    unarchived_span = ProvenanceSpan(
+        artifact_uri="cas://sha256/" + ("a" * 64),
+        artifact_sha256="a" * 64,
+        start_byte=0,
+        end_byte=12,
+    )
+    bad_finding = SoftwareAdvisoryFinding(
+        finding_id="ADV-BAD",
+        claim_id="CLM-01",
+        package_or_component="example-lib",
+        summary="Cites unarchived artifact.",
+        provenance_spans=(unarchived_span,),
+    )
+    with pytest.raises(ValidationError):
+        DomainProfileRunResult(
+            profile_id="software_advisory",
+            profile_kind=DomainProfileKind.SOFTWARE_ADVISORY,
+            dossier=dossier,
+            domain_records=(bad_finding,),
+            rubric_audit=audit,
+        )
+
+
+def test_personal_and_media_typed_outputs_and_closure_guards() -> None:
+    """CrossContextKnowledgeNote, MediaEpisodeSynthesisNote, and audit invariants hold."""
+    dossier, span = _build_fixture_dossier()
+
+    note = CrossContextKnowledgeNote(
+        note_id="NOTE-01",
+        claim_id="CLM-01",
+        title="Security Upgrade Follow-Up",
+        synthesis_body="Cross-referenced browser tab and team thread on example-lib 2.1.0.",
+        context_sources=("firefox", "discord"),
+        provenance_spans=(span,),
+    )
+    note_env = project_domain_record_to_envelope(
+        note,
+        profile_kind=DomainProfileKind.PERSONAL_SYNTHESIS,
+    )
+    assert note_env.core_event.event_source == "meridian_profiles"
+
+    episode_note = MediaEpisodeSynthesisNote(
+        episode_note_id="MED-01",
+        claim_id="CLM-01",
+        feed_or_show_title="Systems Security Weekly",
+        episode_title="Episode 88: CVE-2026-4242 Postmortem",
+        episode_url="https://podcast.example.com/episodes/88",
+        key_takeaway="Upgrade example-lib to 2.1.0 to close CVE-2026-4242.",
+        provenance_spans=(span,),
+    )
+    ep_env = project_domain_record_to_envelope(
+        episode_note,
+        profile_kind=DomainProfileKind.MEDIA_FEEDS,
+    )
+    assert ep_env.core_event.event_discriminator == "domain_synthesis_record"
+
+    audit = DomainRubricAuditReport(
+        profile_id="media_feeds",
+        passed=True,
+        supported_claim_count=1,
+        refuted_claim_count=0,
+        distinct_artifact_count=1,
+        criterion_results=(
+            DomainRubricCriterionResult(
+                criterion_id="RUB-MED-01",
+                passed=True,
+                detail="All media synthesis criteria satisfied.",
+            ),
+        ),
+    )
+    receipt = CapacitiesDraftPublishReceipt(
+        correlation_key="cap_draft_dos_domain_01",
+        space_id="space_demo",
+        remote_object_id="obj_99",
+        endpoint_used="/object/markdown",
+        deduplicated=False,
+        cas_version=1,
+    )
+    applied_result = DomainProfileRunResult(
+        profile_id="media_feeds",
+        profile_kind=DomainProfileKind.MEDIA_FEEDS,
+        dossier=dossier,
+        domain_records=(episode_note,),
+        core_envelopes=(ep_env,),
+        rubric_audit=audit,
+        capacities_dry_run=False,
+        capacities_receipt=receipt,
+    )
+    assert applied_result.capacities_receipt == receipt
+
+    with pytest.raises(ValidationError):
+        DomainProfileRunResult(
+            profile_id="media_feeds",
+            profile_kind=DomainProfileKind.MEDIA_FEEDS,
+            dossier=dossier,
+            domain_records=(note,),
+            rubric_audit=audit,
+        )
+
+    with pytest.raises(ValidationError):
+        DomainProfileRunResult(
+            profile_id="media_feeds",
+            profile_kind=DomainProfileKind.MEDIA_FEEDS,
+            dossier=dossier,
+            domain_records=(episode_note,),
+            rubric_audit=audit,
+            capacities_dry_run=True,
+            capacities_receipt=receipt,
+        )
+
+    with pytest.raises(ValidationError):
+        DomainRubricAuditReport(
+            profile_id="media_feeds",
+            passed=True,
+            supported_claim_count=0,
+            refuted_claim_count=1,
+            distinct_artifact_count=1,
+            criterion_results=(
+                DomainRubricCriterionResult(
+                    criterion_id="RUB-MED-01",
+                    passed=False,
+                    detail="Refuted claim present.",
+                ),
+            ),
+        )
+
+
+def test_negative_closure_and_envelope_projection_guards() -> None:
+    """Blank allowlists, mismatched claim/SHA/bounds, and wrong profile kinds fail closed."""
+    dossier, span = _build_fixture_dossier()
+    criterion = _build_default_criterion()
+    audit = DomainRubricAuditReport(
+        profile_id="software_advisory",
+        passed=True,
+        supported_claim_count=1,
+        refuted_claim_count=0,
+        distinct_artifact_count=1,
+        criterion_results=(
+            DomainRubricCriterionResult(
+                criterion_id="RUB-01",
+                passed=True,
+                detail="Passed.",
+            ),
+        ),
+    )
+
+    with pytest.raises(ValidationError):
+        DomainResearchProfile(
+            profile_id="blank_conn",
+            kind=DomainProfileKind.SOFTWARE_ADVISORY,
+            title="Blank Connector",
+            description="Whitespace-only connector ID must fail.",
+            session_ceiling=MutationPosture.READ_ONLY,
+            allowed_connector_ids=("   ",),
+            allowed_capability_names=("feeds_fetch_items",),
+            rubric_criteria=(criterion,),
+        )
+
+    finding = SoftwareAdvisoryFinding(
+        finding_id="ADV-02",
+        claim_id="CLM-01",
+        package_or_component="example-lib",
+        summary="Valid finding.",
+        provenance_spans=(span,),
+    )
+    with pytest.raises(ValueError, match="mismatches profile_kind"):
+        project_domain_record_to_envelope(
+            finding,
+            profile_kind=DomainProfileKind.MEDIA_FEEDS,
+        )
+
+    unknown_claim_finding = SoftwareAdvisoryFinding(
+        finding_id="ADV-UNKNOWN-CLM",
+        claim_id="CLM-999",
+        package_or_component="example-lib",
+        summary="Unknown claim ID.",
+        provenance_spans=(span,),
+    )
+    with pytest.raises(ValidationError):
+        DomainProfileRunResult(
+            profile_id="software_advisory",
+            profile_kind=DomainProfileKind.SOFTWARE_ADVISORY,
+            dossier=dossier,
+            domain_records=(unknown_claim_finding,),
+            rubric_audit=audit,
+        )
+
+    wrong_sha_span = ProvenanceSpan(
+        artifact_uri=span.artifact_uri,
+        artifact_sha256="c" * 64,
+        start_byte=0,
+        end_byte=10,
+    )
+    wrong_sha_finding = SoftwareAdvisoryFinding(
+        finding_id="ADV-BAD-SHA",
+        claim_id="CLM-01",
+        package_or_component="example-lib",
+        summary="Mismatched SHA-256.",
+        provenance_spans=(wrong_sha_span,),
+    )
+    with pytest.raises(ValidationError):
+        DomainProfileRunResult(
+            profile_id="software_advisory",
+            profile_kind=DomainProfileKind.SOFTWARE_ADVISORY,
+            dossier=dossier,
+            domain_records=(wrong_sha_finding,),
+            rubric_audit=audit,
+        )
+
+    oob_span = ProvenanceSpan(
+        artifact_uri=span.artifact_uri,
+        artifact_sha256=span.artifact_sha256,
+        start_byte=0,
+        end_byte=span.end_byte + 100,
+    )
+    oob_finding = SoftwareAdvisoryFinding(
+        finding_id="ADV-OOB",
+        claim_id="CLM-01",
+        package_or_component="example-lib",
+        summary="Out-of-bounds span.",
+        provenance_spans=(oob_span,),
+    )
+    with pytest.raises(ValidationError):
+        DomainProfileRunResult(
+            profile_id="software_advisory",
+            profile_kind=DomainProfileKind.SOFTWARE_ADVISORY,
+            dossier=dossier,
+            domain_records=(oob_finding,),
+            rubric_audit=audit,
+        )
+
+    with pytest.raises(ValidationError):
+        DomainProfileRunResult(
+            profile_id="mismatched_profile",
+            profile_kind=DomainProfileKind.SOFTWARE_ADVISORY,
+            dossier=dossier,
+            domain_records=(finding,),
+            rubric_audit=audit,
+        )
+
+
+@given(
+    same_family_pair=st.sampled_from(
+        (
+            ("google:gemini-3.8-flash", "google-vertex:gemini-3.8-pro"),
+            ("anthropic:claude-sonnet-4-6", "anthropic:claude-opus-4-6"),
+            ("openai:gpt-5", "openai-responses:o4-mini"),
+        )
+    ),
+    zero_width_offset=st.integers(min_value=0, max_value=64),
+)
+def test_hypothesis_profile_rejects_same_vendor_and_empty_provenance_spans(
+    same_family_pair: tuple[str, str],
+    zero_width_offset: int,
+) -> None:
+    """Property: same-vendor synthesizer/falsifier pairs and zero-width spans always fail."""
+    synth_model, fals_model = same_family_pair
+    criterion = _build_default_criterion()
+    with pytest.raises(ValidationError):
+        DomainResearchProfile(
+            profile_id="same_vendor",
+            kind=DomainProfileKind.SOFTWARE_ADVISORY,
+            title="Same Vendor Profile",
+            description="Must reject non-distinct model families.",
+            session_ceiling=MutationPosture.READ_ONLY,
+            allowed_connector_ids=("feeds",),
+            allowed_capability_names=("feeds_fetch_items",),
+            synthesizer_model=synth_model,
+            falsifier_model=fals_model,
+            rubric_criteria=(criterion,),
+        )
+
+    empty_span = ProvenanceSpan(
+        artifact_uri="cas://sha256/" + ("b" * 64),
+        artifact_sha256="b" * 64,
+        start_byte=zero_width_offset,
+        end_byte=zero_width_offset,
+    )
+    with pytest.raises(ValidationError):
+        SoftwareAdvisoryFinding(
+            finding_id="ADV-EMPTY-SPAN",
+            claim_id="CLM-01",
+            package_or_component="example-lib",
+            summary="Empty byte span must fail.",
+            provenance_spans=(empty_span,),
+        )

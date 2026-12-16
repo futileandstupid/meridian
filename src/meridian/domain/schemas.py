@@ -1,0 +1,455 @@
+"""Frozen Pydantic v2 domain research profile, rubric, and typed output schemas (INV-003)."""
+
+from collections.abc import Mapping, Sequence
+from enum import StrEnum
+from types import MappingProxyType
+from typing import Annotated, ClassVar, Final, Self
+
+from alloy.domain import (
+    AlloyFieldMeta,
+    CoreRecord,
+    DatasetContract,
+    UtcIsoTimestampStr,
+    ValidatedCoreEnvelope,
+    compile_dataset_contract,
+    encode_jcs_arbitrary,
+    frame_raw_wire,
+    ingest_wire_with_model,
+)
+from augur.connectors import CapacitiesDraftMode, CapacitiesDraftPublishReceipt
+from augur.domain import (
+    CapabilityToolName,
+    ConfidenceScore,
+    EpistemicDossier,
+    MutationPosture,
+    are_distinct_model_families,
+    classify_model_family,
+)
+from bedrock.domain import ArtifactWriteReceipt, ProvenanceSpan, Sha256HexStr
+from conduit.domain import SanitizedUrlStr
+from jezz.guards import (
+    STRICT_FROZEN_CONFIG,
+    WIRE_TUPLE_VALIDATOR,
+    BoundedText,
+    IdentifierStr,
+    NonEmptyStr,
+    NonNegativeInt,
+    PositiveInt,
+    ShortText,
+    jezz_callable,
+)
+from pydantic import BaseModel, Field, model_validator
+
+from meridian.domain.bounds import BoundedHttpTimeoutSec
+
+type NonEmptyProvenanceSpans = Annotated[
+    tuple[ProvenanceSpan, ...],
+    WIRE_TUPLE_VALIDATOR,
+    Field(min_length=1, max_length=128),
+]
+type BoundedProfileMaxSources = Annotated[int, Field(ge=1, le=25)]
+
+DEFAULT_SYNTHESIS_VALIDATED_AT: Final[str] = "2026-12-16T00:00:00.000Z"
+
+
+class DomainProfileKind(StrEnum):
+    """Canonical Stage 5 anchor research profile archetypes."""
+
+    SOFTWARE_ADVISORY = "software_advisory"
+    PERSONAL_SYNTHESIS = "personal_synthesis"
+    MEDIA_FEEDS = "media_feeds"
+
+
+class AdvisorySeverity(StrEnum):
+    """Severity classification for software architecture and security advisory findings."""
+
+    CRITICAL = "critical"
+    HIGH = "high"
+    MEDIUM = "medium"
+    LOW = "low"
+    INFO = "info"
+
+
+class DomainRubricCriterion(BaseModel):
+    """Quantitative falsification and provenance rubric criterion bound to a research profile."""
+
+    model_config = STRICT_FROZEN_CONFIG
+
+    criterion_id: IdentifierStr
+    description: ShortText
+    min_supported_claims: PositiveInt = 1
+    min_distinct_artifacts: PositiveInt = 1
+    min_confidence: ConfidenceScore = 0.6
+    require_zero_refuted_claims: bool = True
+    required_keywords: Annotated[
+        tuple[IdentifierStr, ...],
+        WIRE_TUPLE_VALIDATOR,
+        Field(max_length=32),
+    ] = ()
+
+
+class DomainRubricCriterionResult(BaseModel):
+    """Pass/fail evaluation outcome for a single ``DomainRubricCriterion``."""
+
+    model_config = STRICT_FROZEN_CONFIG
+
+    criterion_id: IdentifierStr
+    passed: bool
+    detail: ShortText
+
+
+class DomainRubricAuditReport(BaseModel):
+    """Aggregated rubric audit report across all criteria of a ``DomainResearchProfile``."""
+
+    model_config = STRICT_FROZEN_CONFIG
+
+    profile_id: IdentifierStr
+    passed: bool
+    supported_claim_count: NonNegativeInt
+    refuted_claim_count: NonNegativeInt
+    distinct_artifact_count: NonNegativeInt
+    criterion_results: Annotated[
+        tuple[DomainRubricCriterionResult, ...],
+        WIRE_TUPLE_VALIDATOR,
+        Field(min_length=1, max_length=64),
+    ]
+
+    @model_validator(mode="after")
+    def _verify_aggregate_pass_consistency(self) -> Self:
+        expected_pass = all(item.passed for item in self.criterion_results)
+        if self.passed != expected_pass:
+            msg = (
+                f"DomainRubricAuditReport.passed ({self.passed}) mismatches criterion outcomes "
+                f"(expected {expected_pass})."
+            )
+            raise ValueError(msg)
+        return self
+
+
+def _require_unique_non_blank(values: Sequence[str], field_label: str) -> None:
+    cleaned = [val.strip() for val in values]
+    if any(not item for item in cleaned):
+        msg = f"DomainResearchProfile '{field_label}' cannot contain blank entries."
+        raise ValueError(msg)
+    if len(set(cleaned)) != len(cleaned):
+        msg = f"DomainResearchProfile '{field_label}' contains duplicate entries."
+        raise ValueError(msg)
+
+
+class DomainResearchProfile(BaseModel):
+    """Least-privilege declarative research profile with cross-family model & rubric contracts."""
+
+    model_config = STRICT_FROZEN_CONFIG
+
+    profile_id: IdentifierStr
+    kind: DomainProfileKind
+    title: ShortText
+    description: ShortText
+    session_ceiling: MutationPosture
+    allowed_connector_ids: Annotated[
+        tuple[IdentifierStr, ...],
+        WIRE_TUPLE_VALIDATOR,
+        Field(min_length=1, max_length=32),
+    ]
+    allowed_capability_names: Annotated[
+        tuple[CapabilityToolName, ...],
+        WIRE_TUPLE_VALIDATOR,
+        Field(min_length=1, max_length=128),
+    ]
+    synthesizer_model: IdentifierStr = "google:gemini-3.8-flash"
+    falsifier_model: IdentifierStr = "anthropic:claude-sonnet-4-6"
+    corpus_namespace: IdentifierStr = "meridian_research"
+    max_sources: BoundedProfileMaxSources = 5
+    timeout_sec: BoundedHttpTimeoutSec = 30
+    default_capacities_mode: CapacitiesDraftMode = CapacitiesDraftMode.MARKDOWN_OBJECT
+    rubric_criteria: Annotated[
+        tuple[DomainRubricCriterion, ...],
+        WIRE_TUPLE_VALIDATOR,
+        Field(min_length=1, max_length=32),
+    ]
+
+    @model_validator(mode="after")
+    def _enforce_allowlists_and_distinct_families(self) -> Self:
+        _require_unique_non_blank(self.allowed_connector_ids, "allowed_connector_ids")
+        _require_unique_non_blank(self.allowed_capability_names, "allowed_capability_names")
+        _require_unique_non_blank(
+            [criterion.criterion_id for criterion in self.rubric_criteria],
+            "rubric_criteria.criterion_id",
+        )
+        if not are_distinct_model_families(self.synthesizer_model, self.falsifier_model):
+            synth_fam = classify_model_family(self.synthesizer_model)
+            fals_fam = classify_model_family(self.falsifier_model)
+            msg = (
+                f"DomainResearchProfile '{self.profile_id}' requires distinct synthesizer and "
+                f"falsifier model families (got '{synth_fam}' vs '{fals_fam}') (INV-003)."
+            )
+            raise ValueError(msg)
+        return self
+
+
+def _enforce_non_empty_provenance_spans(
+    spans: Sequence[ProvenanceSpan],
+    record_label: str,
+) -> None:
+    for span in spans:
+        if span.end_byte <= span.start_byte:
+            msg = (
+                f"{record_label} requires non-empty ProvenanceSpan byte range "
+                f"(got [{span.start_byte}, {span.end_byte})) (INV-003)."
+            )
+            raise ValueError(msg)
+
+
+class SoftwareAdvisoryFinding(BaseModel):
+    """Typed software architecture, CVE/GHSA advisory, or dependency finding (INV-003)."""
+
+    model_config = STRICT_FROZEN_CONFIG
+
+    finding_id: IdentifierStr
+    claim_id: IdentifierStr
+    advisory_id: IdentifierStr = "ADVISORY-GENERAL"
+    package_or_component: IdentifierStr
+    affected_version_range: ShortText = "*"
+    severity: AdvisorySeverity = AdvisorySeverity.INFO
+    summary: NonEmptyStr
+    remediation: BoundedText = ""
+    confidence: ConfidenceScore = 1.0
+    provenance_spans: NonEmptyProvenanceSpans
+
+    @model_validator(mode="after")
+    def _verify_non_empty_spans(self) -> Self:
+        _enforce_non_empty_provenance_spans(
+            self.provenance_spans,
+            f"SoftwareAdvisoryFinding '{self.finding_id}'",
+        )
+        return self
+
+
+class CrossContextKnowledgeNote(BaseModel):
+    """Typed cross-context synthesis note across browser, chat, mail, and Capacities (INV-003)."""
+
+    model_config = STRICT_FROZEN_CONFIG
+
+    note_id: IdentifierStr
+    claim_id: IdentifierStr
+    title: ShortText
+    synthesis_body: NonEmptyStr
+    context_sources: Annotated[
+        tuple[IdentifierStr, ...],
+        WIRE_TUPLE_VALIDATOR,
+        Field(min_length=1, max_length=16),
+    ]
+    tags: Annotated[
+        tuple[IdentifierStr, ...],
+        WIRE_TUPLE_VALIDATOR,
+        Field(max_length=32),
+    ] = ("meridian-draft",)
+    confidence: ConfidenceScore = 1.0
+    provenance_spans: NonEmptyProvenanceSpans
+
+    @model_validator(mode="after")
+    def _verify_non_empty_spans(self) -> Self:
+        _require_unique_non_blank(self.context_sources, "context_sources")
+        _enforce_non_empty_provenance_spans(
+            self.provenance_spans,
+            f"CrossContextKnowledgeNote '{self.note_id}'",
+        )
+        return self
+
+
+class MediaEpisodeSynthesisNote(BaseModel):
+    """Typed podcast, long-form media, and RSS/PocketCasts synthesis show-note (INV-003)."""
+
+    model_config = STRICT_FROZEN_CONFIG
+
+    episode_note_id: IdentifierStr
+    claim_id: IdentifierStr
+    feed_or_show_title: ShortText
+    episode_title: ShortText
+    episode_url: SanitizedUrlStr | None = None
+    key_takeaway: NonEmptyStr
+    confidence: ConfidenceScore = 1.0
+    provenance_spans: NonEmptyProvenanceSpans
+
+    @model_validator(mode="after")
+    def _verify_non_empty_spans(self) -> Self:
+        _enforce_non_empty_provenance_spans(
+            self.provenance_spans,
+            f"MediaEpisodeSynthesisNote '{self.episode_note_id}'",
+        )
+        return self
+
+
+type DomainTypedRecord = (
+    SoftwareAdvisoryFinding | CrossContextKnowledgeNote | MediaEpisodeSynthesisNote
+)
+
+
+class DomainSynthesisCoreRecord(CoreRecord):
+    """Canonical Alloy CoreRecord projection for verified Meridian domain synthesis outputs."""
+
+    __event_source__: ClassVar[str] = "meridian_profiles"
+    __event_discriminator__: ClassVar[str] = "domain_synthesis_record"
+    __schema_version__: ClassVar[str] = "1-0-0"
+
+    record_id: Annotated[
+        IdentifierStr,
+        AlloyFieldMeta(correlation_namespace="meridian_record"),
+    ]
+    claim_id: Annotated[
+        IdentifierStr,
+        AlloyFieldMeta(correlation_namespace="augur_claim"),
+    ]
+    profile_kind: DomainProfileKind
+    primary_artifact_sha256: Sha256HexStr
+    summary_text: Annotated[
+        BoundedText,
+        AlloyFieldMeta(check_qa_sentinel=False),
+    ]
+
+
+DOMAIN_SYNTHESIS_CONTRACT: Final[DatasetContract] = compile_dataset_contract(
+    DomainSynthesisCoreRecord
+)
+
+_EXPECTED_RECORD_TYPE_BY_KIND: Final[Mapping[DomainProfileKind, type[BaseModel]]] = (
+    MappingProxyType(
+        {
+            DomainProfileKind.SOFTWARE_ADVISORY: SoftwareAdvisoryFinding,
+            DomainProfileKind.PERSONAL_SYNTHESIS: CrossContextKnowledgeNote,
+            DomainProfileKind.MEDIA_FEEDS: MediaEpisodeSynthesisNote,
+        }
+    )
+)
+
+
+def _extract_record_identity_and_summary(record: DomainTypedRecord) -> tuple[str, str]:
+    if isinstance(record, SoftwareAdvisoryFinding):
+        return record.finding_id, record.summary[:65_536]
+    if isinstance(record, CrossContextKnowledgeNote):
+        return record.note_id, record.synthesis_body[:65_536]
+    return record.episode_note_id, record.key_takeaway[:65_536]
+
+
+@jezz_callable
+def project_domain_record_to_envelope(
+    record: DomainTypedRecord,
+    *,
+    profile_kind: DomainProfileKind,
+    validated_at: UtcIsoTimestampStr = DEFAULT_SYNTHESIS_VALIDATED_AT,
+) -> ValidatedCoreEnvelope:
+    """Normalize a typed domain output record through Alloy's Tier-1/Tier-2 CoreEvent airlock."""
+    expected_cls = _EXPECTED_RECORD_TYPE_BY_KIND[profile_kind]
+    if not isinstance(record, expected_cls):
+        msg = (
+            f"Record type '{type(record).__name__}' mismatches profile_kind '{profile_kind}' "
+            f"(expected '{expected_cls.__name__}')."
+        )
+        raise ValueError(msg)
+    record_id, summary_text = _extract_record_identity_and_summary(record)
+    primary_sha = record.provenance_spans[0].artifact_sha256
+    wire = encode_jcs_arbitrary(
+        {
+            "record_id": record_id,
+            "claim_id": record.claim_id,
+            "profile_kind": profile_kind.value,
+            "primary_artifact_sha256": primary_sha,
+            "summary_text": summary_text,
+            "source_event_at": validated_at,
+        }
+    )
+    frame = frame_raw_wire(
+        event_source=DomainSynthesisCoreRecord.__event_source__,
+        event_discriminator=DomainSynthesisCoreRecord.__event_discriminator__,
+        raw_payload=wire,
+        ingested_at=validated_at,
+    )
+    disposition = ingest_wire_with_model(
+        frame,
+        DomainSynthesisCoreRecord,
+        validated_at,
+        contract=DOMAIN_SYNTHESIS_CONTRACT,
+    )
+    if not isinstance(disposition, ValidatedCoreEnvelope):
+        msg = f"Domain record '{record_id}' failed Alloy CoreRecord airlock validation."
+        raise ValueError(msg)
+    return disposition
+
+
+def _verify_record_against_dossier(
+    record: DomainTypedRecord,
+    expected_cls: type[BaseModel],
+    claim_ids: set[str],
+    artifacts_by_uri: Mapping[str, ArtifactWriteReceipt],
+) -> None:
+    if not isinstance(record, expected_cls):
+        msg = (
+            f"DomainProfileRunResult expected '{expected_cls.__name__}' record, "
+            f"got '{type(record).__name__}'."
+        )
+        raise ValueError(msg)
+    record_id, _ = _extract_record_identity_and_summary(record)
+    if record.claim_id not in claim_ids:
+        msg = f"Domain record '{record_id}' cites unknown dossier claim_id '{record.claim_id}'."
+        raise ValueError(msg)
+    for span in record.provenance_spans:
+        archived = artifacts_by_uri.get(span.artifact_uri)
+        if archived is None:
+            msg = (
+                f"Domain record '{record_id}' cites unarchived artifact URI "
+                f"'{span.artifact_uri}' (INV-003)."
+            )
+            raise ValueError(msg)
+        if span.artifact_sha256 != archived.sha256_hex:
+            msg = (
+                f"Domain record '{record_id}' SHA-256 mismatch for '{span.artifact_uri}': "
+                f"span={span.artifact_sha256}, archived={archived.sha256_hex}."
+            )
+            raise ValueError(msg)
+        if span.end_byte > archived.size_bytes:
+            msg = (
+                f"Domain record '{record_id}' ProvenanceSpan end_byte ({span.end_byte}) "
+                f"exceeds archived size ({archived.size_bytes})."
+            )
+            raise ValueError(msg)
+
+
+class DomainProfileRunResult(BaseModel):
+    """Sealed domain research run uniting EpistemicDossier, typed records, rubric, and draft."""
+
+    model_config = STRICT_FROZEN_CONFIG
+
+    profile_id: IdentifierStr
+    profile_kind: DomainProfileKind
+    dossier: EpistemicDossier
+    domain_records: Annotated[
+        tuple[DomainTypedRecord, ...],
+        WIRE_TUPLE_VALIDATOR,
+        Field(min_length=1, max_length=128),
+    ]
+    core_envelopes: Annotated[
+        tuple[ValidatedCoreEnvelope, ...],
+        WIRE_TUPLE_VALIDATOR,
+        Field(max_length=128),
+    ] = ()
+    rubric_audit: DomainRubricAuditReport
+    capacities_dry_run: bool = True
+    capacities_receipt: CapacitiesDraftPublishReceipt | None = None
+
+    @model_validator(mode="after")
+    def _enforce_provenance_closure_and_receipt_posture(self) -> Self:
+        if self.rubric_audit.profile_id != self.profile_id:
+            msg = (
+                f"DomainProfileRunResult profile_id '{self.profile_id}' mismatches "
+                f"rubric_audit.profile_id '{self.rubric_audit.profile_id}'."
+            )
+            raise ValueError(msg)
+        if self.capacities_dry_run and self.capacities_receipt is not None:
+            msg = "DomainProfileRunResult with capacities_dry_run=True forbids capacities_receipt."
+            raise ValueError(msg)
+        expected_cls = _EXPECTED_RECORD_TYPE_BY_KIND[self.profile_kind]
+        claim_ids = {claim.claim_id for claim in self.dossier.claims}
+        artifacts_by_uri = {art.artifact_uri: art for art in self.dossier.archived_artifacts}
+        for record in self.domain_records:
+            _verify_record_against_dossier(record, expected_cls, claim_ids, artifacts_by_uri)
+        return self

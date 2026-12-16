@@ -22,10 +22,10 @@
       "member_id": ".",
       "language": "python",
       "wall_rating": "compartment_wall",
-      "module_count": 2,
+      "module_count": 3,
       "max_modules": 35,
-      "public_symbol_count": 5,
-      "breaker_count": 5,
+      "public_symbol_count": 17,
+      "breaker_count": 14,
       "topological_rank": 0,
       "redline_status": "existing"
     }
@@ -47,6 +47,14 @@
     }
   ],
   "port_pins": [
+    {
+      "pin_id": "meridian/domain::in:AdvisorySeverity",
+      "room_id": "meridian/domain",
+      "symbol_name": "AdvisorySeverity",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
     {
       "pin_id": "meridian/domain::in:BoundedBackoffDelayMs",
       "room_id": "meridian/domain",
@@ -72,9 +80,105 @@
       "redline_status": "existing"
     },
     {
+      "pin_id": "meridian/domain::in:BoundedProfileMaxSources",
+      "room_id": "meridian/domain",
+      "symbol_name": "BoundedProfileMaxSources",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
       "pin_id": "meridian/domain::in:CapabilityRankInt",
       "room_id": "meridian/domain",
       "symbol_name": "CapabilityRankInt",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/domain::in:CrossContextKnowledgeNote",
+      "room_id": "meridian/domain",
+      "symbol_name": "CrossContextKnowledgeNote",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/domain::in:DEFAULT_SYNTHESIS_VALIDATED_AT",
+      "room_id": "meridian/domain",
+      "symbol_name": "DEFAULT_SYNTHESIS_VALIDATED_AT",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/domain::in:DOMAIN_SYNTHESIS_CONTRACT",
+      "room_id": "meridian/domain",
+      "symbol_name": "DOMAIN_SYNTHESIS_CONTRACT",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/domain::in:DomainProfileKind",
+      "room_id": "meridian/domain",
+      "symbol_name": "DomainProfileKind",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/domain::in:DomainProfileRunResult",
+      "room_id": "meridian/domain",
+      "symbol_name": "DomainProfileRunResult",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/domain::in:DomainResearchProfile",
+      "room_id": "meridian/domain",
+      "symbol_name": "DomainResearchProfile",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/domain::in:DomainRubricAuditReport",
+      "room_id": "meridian/domain",
+      "symbol_name": "DomainRubricAuditReport",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/domain::in:DomainRubricCriterion",
+      "room_id": "meridian/domain",
+      "symbol_name": "DomainRubricCriterion",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/domain::in:DomainRubricCriterionResult",
+      "room_id": "meridian/domain",
+      "symbol_name": "DomainRubricCriterionResult",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/domain::in:DomainSynthesisCoreRecord",
+      "room_id": "meridian/domain",
+      "symbol_name": "DomainSynthesisCoreRecord",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/domain::in:DomainTypedRecord",
+      "room_id": "meridian/domain",
+      "symbol_name": "DomainTypedRecord",
       "direction": "inbound_port",
       "has_circuit_breaker": true,
       "redline_status": "existing"
@@ -128,6 +232,30 @@
       "redline_status": "existing"
     },
     {
+      "pin_id": "meridian/domain::in:MediaEpisodeSynthesisNote",
+      "room_id": "meridian/domain",
+      "symbol_name": "MediaEpisodeSynthesisNote",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/domain::in:NonEmptyProvenanceSpans",
+      "room_id": "meridian/domain",
+      "symbol_name": "NonEmptyProvenanceSpans",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/domain::in:SoftwareAdvisoryFinding",
+      "room_id": "meridian/domain",
+      "symbol_name": "SoftwareAdvisoryFinding",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
       "pin_id": "meridian/domain::in:admits_profile_capability_rank",
       "room_id": "meridian/domain",
       "symbol_name": "admits_profile_capability_rank",
@@ -166,9 +294,65 @@
       "direction": "inbound_port",
       "has_circuit_breaker": true,
       "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/domain::in:project_domain_record_to_envelope",
+      "room_id": "meridian/domain",
+      "symbol_name": "project_domain_record_to_envelope",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
     }
   ],
   "circuit_breakers": [
+    {
+      "breaker_id": "meridian/domain::cb:CrossContextKnowledgeNote",
+      "room_id": "meridian/domain",
+      "symbol_name": "CrossContextKnowledgeNote",
+      "guard_kind": "strict_schema"
+    },
+    {
+      "breaker_id": "meridian/domain::cb:DomainProfileRunResult",
+      "room_id": "meridian/domain",
+      "symbol_name": "DomainProfileRunResult",
+      "guard_kind": "strict_schema"
+    },
+    {
+      "breaker_id": "meridian/domain::cb:DomainResearchProfile",
+      "room_id": "meridian/domain",
+      "symbol_name": "DomainResearchProfile",
+      "guard_kind": "strict_schema"
+    },
+    {
+      "breaker_id": "meridian/domain::cb:DomainRubricAuditReport",
+      "room_id": "meridian/domain",
+      "symbol_name": "DomainRubricAuditReport",
+      "guard_kind": "strict_schema"
+    },
+    {
+      "breaker_id": "meridian/domain::cb:DomainRubricCriterion",
+      "room_id": "meridian/domain",
+      "symbol_name": "DomainRubricCriterion",
+      "guard_kind": "strict_schema"
+    },
+    {
+      "breaker_id": "meridian/domain::cb:DomainRubricCriterionResult",
+      "room_id": "meridian/domain",
+      "symbol_name": "DomainRubricCriterionResult",
+      "guard_kind": "strict_schema"
+    },
+    {
+      "breaker_id": "meridian/domain::cb:MediaEpisodeSynthesisNote",
+      "room_id": "meridian/domain",
+      "symbol_name": "MediaEpisodeSynthesisNote",
+      "guard_kind": "strict_schema"
+    },
+    {
+      "breaker_id": "meridian/domain::cb:SoftwareAdvisoryFinding",
+      "room_id": "meridian/domain",
+      "symbol_name": "SoftwareAdvisoryFinding",
+      "guard_kind": "strict_schema"
+    },
     {
       "breaker_id": "meridian/domain::cb:admits_profile_capability_rank",
       "room_id": "meridian/domain",
@@ -198,10 +382,44 @@
       "room_id": "meridian/domain",
       "symbol_name": "clamp_http_timeout_sec",
       "guard_kind": "jezz_callable"
+    },
+    {
+      "breaker_id": "meridian/domain::cb:project_domain_record_to_envelope",
+      "room_id": "meridian/domain",
+      "symbol_name": "project_domain_record_to_envelope",
+      "guard_kind": "jezz_callable"
     }
   ],
   "buses": [],
   "external_risers": [
+    {
+      "riser_id": "meridian/domain=>riser:external_package:alloy",
+      "room_id": "meridian/domain",
+      "kind": "external_package",
+      "target_name": "alloy",
+      "redline_status": "existing"
+    },
+    {
+      "riser_id": "meridian/domain=>riser:external_package:augur",
+      "room_id": "meridian/domain",
+      "kind": "external_package",
+      "target_name": "augur",
+      "redline_status": "existing"
+    },
+    {
+      "riser_id": "meridian/domain=>riser:external_package:bedrock",
+      "room_id": "meridian/domain",
+      "kind": "external_package",
+      "target_name": "bedrock",
+      "redline_status": "existing"
+    },
+    {
+      "riser_id": "meridian/domain=>riser:external_package:conduit",
+      "room_id": "meridian/domain",
+      "kind": "external_package",
+      "target_name": "conduit",
+      "redline_status": "existing"
+    },
     {
       "riser_id": "meridian/domain=>riser:external_package:icontract",
       "room_id": "meridian/domain",
@@ -226,5 +444,5 @@
   ],
   "invariant_pins": [],
   "redlines": [],
-  "netlist_digest": "sha256:e78e18ae92ffbd84eb539168359ce9446260a5de27e42abf34352297e2cf53b2"
+  "netlist_digest": "sha256:26af6c329c0dbde7cbd832a32b20818451d4753e396456ad020a3b7dbe47c2b8"
 }
