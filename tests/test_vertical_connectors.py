@@ -4,6 +4,7 @@ import asyncio
 import codecs
 import inspect
 import socket
+import sys
 from collections.abc import Callable
 from pathlib import Path
 
@@ -42,6 +43,7 @@ from meridian.connectors import (
     PocketCastsConnectorConfig,
     PocketCastsEpisodeFilter,
     PocketCastsEpisodeRecord,
+    PocketCastsIngestBatchReport,
     PocketCastsVerticalConnector,
     assert_xml_free_of_doctype_and_entities,
     compute_pocketcasts_retry_delay_ms,
@@ -751,3 +753,104 @@ def test_hypothesis_xxe_declaration_rejection_and_retry_after_clamping(
     assert 100 <= delay_ms <= 60_000
     expected_by_hdr: dict[str | None, int] = {"999999": 60_000, "15": 15_000, "0": 100}
     assert delay_ms == expected_by_hdr.get(retry_header, 250)
+
+
+async def _assert_inv013_endpoint_path_guards(
+    pc_http: httpx.AsyncClient,
+    state_store: OperationalStatePort,
+    vault: _HermeticVaultProvider,
+    seen_paths: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    prefixed_conn = PocketCastsVerticalConnector(
+        PocketCastsConnectorConfig(
+            credential_ref=parse_credential_vault_uri("env://POCKETCASTS_BEARER_REF"),
+            base_url="https://api.pocketcasts.com/v1",
+        ),
+        state_store=state_store,
+        secret_provider=vault,
+        http_client=pc_http,
+    )
+    assert await prefixed_conn.ingest_batch(limit=5) == ()
+    assert "/v1/user/episode/in_progress" in seen_paths
+
+    pc_module = sys.modules["meridian.connectors.pocketcasts"]
+    for bad_endpoint in (
+        ".",
+        "..",
+        "/user/./in_progress",
+        "/user/../escaped",
+        "/../escaped",
+        "/user/%2e/in_progress",
+        "/user/%2E%2e/escaped",
+        "/user/episode/in_progress?foo=1",
+        "/user/episode/in_progress#frag",
+        "/user\\episode\\in_progress",
+    ):
+        monkeypatch.setattr(
+            pc_module,
+            "_EPISODE_FILTER_ENDPOINTS",
+            {PocketCastsEpisodeFilter.IN_PROGRESS: bad_endpoint},
+        )
+        with pytest.raises(ValueError):
+            await prefixed_conn.ingest_batch(limit=5)
+
+
+async def test_inv013_pocketcasts_quarantine_overflow_and_endpoint_path_guards(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """PocketCasts caps quarantined_items at 500 with overflow count and guards endpoint paths."""
+    state_store = LocalSqliteStateStore(ContainedPath.from_parts(tmp_path, "pc_inv013.db"))
+    vault = _HermeticVaultProvider({"env://POCKETCASTS_BEARER_REF": "pc-session-inv013"})
+    malformed_batch: list[dict[str, object]] = [
+        {"uuid": None, "playingStatus": "UNMODELED_DRIFT"} for _ in range(507)
+    ]
+    valid_tail: list[dict[str, object]] = [
+        {
+            "uuid": "ep-after-overflow-01",
+            "podcastUuid": "pod-01",
+            "title": "First Valid After 507 Quarantined",
+            "playingStatus": "in_progress",
+            "playedUpTo": 60,
+        },
+        {
+            "uuid": "ep-after-overflow-02",
+            "podcastUuid": "pod-01",
+            "title": "Second Valid After 507 Quarantined",
+            "playingStatus": "in_progress",
+            "playedUpTo": 120,
+        },
+    ]
+    seen_paths: list[str] = []
+
+    def _overflow_and_path_handler(request: httpx.Request) -> httpx.Response:
+        seen_paths.append(request.url.path)
+        if request.url.path == "/user/episode/in_progress":
+            return httpx.Response(200, json={"episodes": [*malformed_batch, *valid_tail]})
+        return httpx.Response(200, json={"episodes": []})
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(_overflow_and_path_handler)
+    ) as pc_http:
+        overflow_conn = PocketCastsVerticalConnector(
+            PocketCastsConnectorConfig(
+                credential_ref=parse_credential_vault_uri("env://POCKETCASTS_BEARER_REF"),
+            ),
+            state_store=state_store,
+            secret_provider=vault,
+            http_client=pc_http,
+        )
+        report = await overflow_conn.ingest_with_quarantine(limit=25)
+        assert isinstance(report, PocketCastsIngestBatchReport)
+        assert len(report.validated_envelopes) == 2
+        assert len(report.quarantined_items) == 500
+        assert report.quarantined_overflow_count == 7
+
+        await _assert_inv013_endpoint_path_guards(
+            pc_http,
+            state_store,
+            vault,
+            seen_paths,
+            monkeypatch,
+        )

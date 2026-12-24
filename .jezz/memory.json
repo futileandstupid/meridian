@@ -117,6 +117,24 @@
         "meridian.gateway.mcp_server.build_meridian_mcp_server",
         "test_inv012_cli_deadlines_exit_codes_mcp_timeouts_and_toml_bounds"
       ]
+    },
+    {
+      "mandate_id": "MND-MERIDIAN-09-HARDENING-INV013-014",
+      "title": "Slice 5 — Defense-in-Depth Quarantine Overflow, Endpoint Prefix, Negation Window, and Sealer Byte Bounds",
+      "artifact_digest": "7fdaffe6fe12b4cffea86b8fa7075f6994b6b30444785b3a578fd58054ffbf79",
+      "invariants": [
+        "INV-013 (meridian.connectors.pocketcasts.PocketCastsVerticalConnector): PocketCastsVerticalConnector.ingest_with_quarantine caps quarantined_items at 500 while incrementing quarantined_overflow_count so >500 malformed records never raise ValidationError or abort valid envelopes in the same batch, and _validate_https_endpoint_url rejects dot-segments, query, fragment, backslash characters, and base-path prefix escapes.",
+        "INV-014 (meridian.gateway.sealer.atomic_write_contained_text): _infer_advisory_severity strips clause-local negations (not, non, no, never, neither, without, isn't, aren't, wasn't, weren't) across up to 3 intervening words before severity keywords, and atomic_write_contained_text enforces UTF-8 encoded byte length <= _MAX_SEALED_ARTIFACT_BYTES prior to writing temporary bytes."
+      ],
+      "contract_symbols": [
+        "meridian.connectors.pocketcasts.PocketCastsIngestBatchReport",
+        "meridian.connectors.pocketcasts.PocketCastsVerticalConnector",
+        "meridian.profiles.runner.project_dossier_to_domain_records",
+        "meridian.gateway.sealer.atomic_write_contained_text",
+        "test_feed_xxe_ssrf_and_pocketcasts_readonly_ingest",
+        "test_least_privilege_binding_and_three_builtin_profiles",
+        "test_transactional_two_file_sealer_rollback_and_positive_seal"
+      ]
     }
   ],
   "architectural_notes": [],

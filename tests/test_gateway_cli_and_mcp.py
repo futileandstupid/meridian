@@ -686,3 +686,21 @@ def _assert_positive_workspace_seal_fixture(tmp_path: Path) -> None:
     assert rc_seal == 0 and "OCCUPANCY_SEALED" in out_seal
     assert ContainedPath.from_parts(ws, "cli_sealed/blueprint.json").resolved_path.is_file()
     assert ContainedPath.from_parts(ws, "cli_sealed/dossier.json").resolved_path.is_file()
+
+
+def test_inv014_atomic_write_contained_text_utf8_byte_cap(tmp_path: Path) -> None:
+    """atomic_write_contained_text rejects multi-byte UTF-8 payloads > 16,777,216 bytes."""
+    oversized_utf8 = "\u00e9" * 8_388_609
+    assert len(oversized_utf8) <= 16_777_216
+    assert len(oversized_utf8.encode("utf-8")) > 16_777_216
+
+    target_cp = ContainedPath.from_parts(tmp_path, "utf8_cap/oversized.json")
+    with pytest.raises(ValueError, match=r"16777216|UTF-8|byte"):
+        atomic_write_contained_text(target_cp, oversized_utf8)
+    assert not target_cp.resolved_path.exists()
+    assert not target_cp.resolved_path.parent.exists()
+
+    valid_cp = ContainedPath.from_parts(tmp_path, "utf8_ok/valid.json")
+    valid_text = '{"note": "\u00e9\U0001f680"}\n'
+    atomic_write_contained_text(valid_cp, valid_text)
+    assert valid_cp.resolved_path.read_text(encoding="utf-8") == valid_text

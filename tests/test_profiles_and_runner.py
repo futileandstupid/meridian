@@ -720,3 +720,28 @@ async def test_inv011_connector_ownership_severity_verdict_and_preflight(
             deps=slow_deps,
         )
     assert observed_deadlines[0] == 6.0
+
+
+def test_inv014_clause_window_negated_severity_stripping() -> None:
+    """_infer_advisory_severity strips clause-local negations up to 3 words without crossing."""
+    for statement, expected_sev in (
+        ("This advisory is not a critical vulnerability in default builds.", AdvisorySeverity.INFO),
+        ("Exposure is not considered high under isolated containers.", AdvisorySeverity.INFO),
+        ("Impact isn't critical when mutual TLS is active.", AdvisorySeverity.INFO),
+        ("Findings aren't rated as medium in read-only posture.", AdvisorySeverity.INFO),
+        ("Regression wasn't considered a very high operational risk.", AdvisorySeverity.INFO),
+        ("Payloads weren't deemed to be medium severity.", AdvisorySeverity.INFO),
+        ("Behavior is never critical in offline mode.", AdvisorySeverity.INFO),
+        ("Issue is neither critical nor a high risk finding.", AdvisorySeverity.INFO),
+        ("Subsystem runs without any known high exposure.", AdvisorySeverity.INFO),
+        ("Audit reported no newly introduced low findings.", AdvisorySeverity.INFO),
+        ("Flag marks non-default runtime critical path disabled.", AdvisorySeverity.INFO),
+        ("Not a critical bug, medium severity mitigation applies.", AdvisorySeverity.MEDIUM),
+        ("Not an issue; critical memory corruption confirmed.", AdvisorySeverity.CRITICAL),
+        ("This finding is not critical but high severity in production.", AdvisorySeverity.HIGH),
+        ("Not high impact and critical data-plane exposure remains.", AdvisorySeverity.CRITICAL),
+    ):
+        dossier = _build_single_claim_dossier(statement)
+        records = project_dossier_to_domain_records(SOFTWARE_ADVISORY_PROFILE, dossier)
+        assert isinstance(records[0], SoftwareAdvisoryFinding)
+        assert records[0].severity == expected_sev

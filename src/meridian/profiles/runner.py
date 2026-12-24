@@ -1,4 +1,4 @@
-"""Domain research profile runner, rubric verifier, and typed projector (INV-006..007, 011)."""
+"""Domain research profile runner, rubric verifier, and typed projector (INV-006..007, 011, 014)."""
 
 import asyncio
 import re
@@ -63,7 +63,10 @@ _ADVISORY_ID_RE: Final[re.Pattern[str]] = re.compile(
     flags=re.IGNORECASE,
 )
 _NEGATED_SEVERITY_RE: Final[re.Pattern[str]] = re.compile(
-    r"\b(?:not|non|no|without)[\s-]+(?:critical|high|medium|low)\b",
+    r"\b(?:not|non|no|nor|never|neither|without|"
+    r"isn['\u2019]t|aren['\u2019]t|wasn['\u2019]t|weren['\u2019]t)"
+    r"[\s-]+(?:(?!(?:critical|high|medium|low|but|however|yet|although|though|whereas)\b)"
+    r"[a-z0-9'\u2019]+[\s-]+){0,3}(?:critical|high|medium|low)\b",
     flags=re.IGNORECASE,
 )
 _SEVERITY_WORD_PATTERNS: Final[tuple[tuple[re.Pattern[str], AdvisorySeverity], ...]] = (

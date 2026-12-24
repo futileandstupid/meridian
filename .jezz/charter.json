@@ -9,7 +9,7 @@
     "detected_languages": [
       "python"
     ],
-    "existing_prod_modules": 3,
+    "existing_prod_modules": 15,
     "declared_dependencies": [
       "alloy",
       "augur",
@@ -32,9 +32,10 @@
     "missing_binaries": [],
     "verified_packages": [],
     "missing_packages": [],
-    "evidence_digest": "sha256:e3f8c8718b3f1bce3b61220ee3d2991a730f18ac4987b453992eee8797375ace"
+    "evidence_digest": "sha256:4be3d205145358751d0b8aa173fd317035a41d742dd5bceb94ea48d559f0f52f"
   },
   "detected_triggers": [
+    "constrained_domain",
     "external_boundary",
     "universal"
   ],
@@ -55,9 +56,9 @@
     },
     {
       "axis": "scope_and_exclusions",
-      "summary": "Four sequential mandate slices (domain, connectors, profiles, gateway) inside src/meridian/ pinned to jezz@v0.9.3, bedrock@v0.1.0, alloy@v0.1.0, augur@v0.1.0, and conduit@v0.1.0.",
+      "summary": "Sequential mandate slices (domain, connectors, profiles, gateway, defense-in-depth hardening, and v0.2.0 AWS bedrock runtime and Capacities OpenAPI v2 wiring) inside src/meridian/.",
       "decided_constraints": [
-        "Four sequential mandate slices (domain, connectors, profiles, gateway) inside src/meridian/ pinned to jezz@v0.9.3, bedrock@v0.1.0, alloy@v0.1.0, augur@v0.1.0, and conduit@v0.1.0."
+        "Sequential mandate slices (domain, connectors, profiles, gateway, defense-in-depth hardening, and v0.2.0 AWS bedrock runtime and Capacities OpenAPI v2 wiring) inside src/meridian/."
       ]
     }
   ],
@@ -288,6 +289,62 @@
         "Exposing GATED_WRITE capabilities over default Meridian stdio MCP sessions."
       ],
       "open_ambiguities": []
+    },
+    {
+      "mandate_id": "MND-MERIDIAN-09-HARDENING-INV013-014",
+      "title": "Slice 5 — Defense-in-Depth Quarantine Overflow, Endpoint Prefix, Negation Window, and Sealer Byte Bounds",
+      "objective": "Cap PocketCasts quarantined_items at 500 with quarantined_overflow_count, harden _validate_https_endpoint_url against dot-segments and base-path prefix escapes, widen clause-local severity negation stripping up to 3 words, and enforce UTF-8 byte length <= 16777216 in atomic_write_contained_text.",
+      "invariants": [
+        {
+          "invariant_id": "INV-013",
+          "statement": "PocketCastsVerticalConnector.ingest_with_quarantine caps quarantined_items at 500 while incrementing quarantined_overflow_count so >500 malformed records never raise ValidationError or abort valid envelopes in the same batch, and _validate_https_endpoint_url rejects dot-segments, query, fragment, backslash characters, and base-path prefix escapes.",
+          "verification_symbol": "meridian.connectors.pocketcasts.PocketCastsVerticalConnector"
+        },
+        {
+          "invariant_id": "INV-014",
+          "statement": "_infer_advisory_severity strips clause-local negations (not, non, no, never, neither, without, isn't, aren't, wasn't, weren't) across up to 3 intervening words before severity keywords, and atomic_write_contained_text enforces UTF-8 encoded byte length <= _MAX_SEALED_ARTIFACT_BYTES prior to writing temporary bytes.",
+          "verification_symbol": "meridian.gateway.sealer.atomic_write_contained_text"
+        }
+      ],
+      "write_scopes": [
+        {
+          "scope_id": "scope_hardening_impl",
+          "owned_files": [
+            "src/meridian/connectors/pocketcasts.py",
+            "src/meridian/gateway/sealer.py",
+            "src/meridian/profiles/runner.py"
+          ],
+          "contract_symbols": [
+            "meridian.connectors.pocketcasts.PocketCastsIngestBatchReport",
+            "meridian.connectors.pocketcasts.PocketCastsVerticalConnector",
+            "meridian.profiles.runner.project_dossier_to_domain_records",
+            "meridian.gateway.sealer.atomic_write_contained_text"
+          ],
+          "depends_on": []
+        },
+        {
+          "scope_id": "scope_hardening_tests",
+          "owned_files": [
+            "tests/test_gateway_cli_and_mcp.py",
+            "tests/test_profiles_and_runner.py",
+            "tests/test_vertical_connectors.py"
+          ],
+          "contract_symbols": [
+            "test_feed_xxe_ssrf_and_pocketcasts_readonly_ingest",
+            "test_least_privilege_binding_and_three_builtin_profiles",
+            "test_transactional_two_file_sealer_rollback_and_positive_seal"
+          ],
+          "depends_on": [
+            "scope_hardening_impl"
+          ]
+        }
+      ],
+      "required_dependencies": [],
+      "consultation_targets": [],
+      "out_of_scope": [
+        "Mutating upstream augur research kernel or bedrock persistence port protocols."
+      ],
+      "open_ambiguities": []
     }
   ],
   "mandate_dependencies": [],
@@ -295,22 +352,24 @@
     {
       "mandate_id": "MND-MERIDIAN-01-DOMAIN",
       "disposition": "in_package",
-      "existing_prod_modules": 3,
-      "projected_package_modules": 4,
+      "existing_prod_modules": 15,
+      "projected_package_modules": 15,
       "max_package_modules": 100,
       "exceeds_package_ceiling": false,
       "projected_compartment_modules": 3,
       "max_compartment_modules": 35,
       "exceeds_compartment_ceiling": false,
-      "inbound_core_importers": 0,
-      "is_zero_fan_in_satellite": true,
-      "public_api_sufficient": true,
+      "inbound_core_importers": 6,
+      "is_zero_fan_in_satellite": false,
+      "public_api_sufficient": false,
       "net_new_runtime_deps": [],
       "baseline_triggers": [
+        "constrained_domain",
         "external_boundary",
         "universal"
       ],
       "mandate_triggers": [
+        "constrained_domain",
         "external_boundary",
         "universal",
         "verification_suite"
@@ -321,22 +380,25 @@
     {
       "mandate_id": "MND-MERIDIAN-02-CONNECTORS",
       "disposition": "in_package",
-      "existing_prod_modules": 3,
-      "projected_package_modules": 6,
+      "existing_prod_modules": 15,
+      "projected_package_modules": 15,
       "max_package_modules": 100,
       "exceeds_package_ceiling": false,
       "projected_compartment_modules": 3,
       "max_compartment_modules": 35,
       "exceeds_compartment_ceiling": false,
-      "inbound_core_importers": 0,
-      "is_zero_fan_in_satellite": true,
-      "public_api_sufficient": true,
+      "inbound_core_importers": 3,
+      "is_zero_fan_in_satellite": false,
+      "public_api_sufficient": false,
       "net_new_runtime_deps": [],
       "baseline_triggers": [
+        "constrained_domain",
         "external_boundary",
         "universal"
       ],
       "mandate_triggers": [
+        "constrained_domain",
+        "external_boundary",
         "universal",
         "verification_suite"
       ],
@@ -346,22 +408,25 @@
     {
       "mandate_id": "MND-MERIDIAN-03-PROFILES",
       "disposition": "in_package",
-      "existing_prod_modules": 3,
-      "projected_package_modules": 7,
+      "existing_prod_modules": 15,
+      "projected_package_modules": 15,
       "max_package_modules": 100,
       "exceeds_package_ceiling": false,
       "projected_compartment_modules": 4,
       "max_compartment_modules": 35,
       "exceeds_compartment_ceiling": false,
-      "inbound_core_importers": 0,
-      "is_zero_fan_in_satellite": true,
-      "public_api_sufficient": true,
+      "inbound_core_importers": 2,
+      "is_zero_fan_in_satellite": false,
+      "public_api_sufficient": false,
       "net_new_runtime_deps": [],
       "baseline_triggers": [
+        "constrained_domain",
         "external_boundary",
         "universal"
       ],
       "mandate_triggers": [
+        "constrained_domain",
+        "external_boundary",
         "universal",
         "verification_suite"
       ],
@@ -371,8 +436,8 @@
     {
       "mandate_id": "MND-MERIDIAN-04-GATEWAY",
       "disposition": "in_package",
-      "existing_prod_modules": 3,
-      "projected_package_modules": 7,
+      "existing_prod_modules": 15,
+      "projected_package_modules": 15,
       "max_package_modules": 100,
       "exceeds_package_ceiling": false,
       "projected_compartment_modules": 4,
@@ -383,10 +448,41 @@
       "public_api_sufficient": true,
       "net_new_runtime_deps": [],
       "baseline_triggers": [
+        "constrained_domain",
         "external_boundary",
         "universal"
       ],
       "mandate_triggers": [
+        "constrained_domain",
+        "external_boundary",
+        "universal",
+        "verification_suite"
+      ],
+      "escalated_triggers": [],
+      "rationale": "Mandate fits within JBC-COG-006 floorplate ceilings without uncontained satellite shear."
+    },
+    {
+      "mandate_id": "MND-MERIDIAN-09-HARDENING-INV013-014",
+      "disposition": "in_package",
+      "existing_prod_modules": 15,
+      "projected_package_modules": 15,
+      "max_package_modules": 100,
+      "exceeds_package_ceiling": false,
+      "projected_compartment_modules": 4,
+      "max_compartment_modules": 35,
+      "exceeds_compartment_ceiling": false,
+      "inbound_core_importers": 5,
+      "is_zero_fan_in_satellite": false,
+      "public_api_sufficient": false,
+      "net_new_runtime_deps": [],
+      "baseline_triggers": [
+        "constrained_domain",
+        "external_boundary",
+        "universal"
+      ],
+      "mandate_triggers": [
+        "constrained_domain",
+        "external_boundary",
         "universal",
         "verification_suite"
       ],
@@ -394,5 +490,5 @@
       "rationale": "Mandate fits within JBC-COG-006 floorplate ceilings without uncontained satellite shear."
     }
   ],
-  "charter_seal": "sha256:b3281924cff01350e57ba84162449b78b3796f197d19d6c935ca8c984993379b"
+  "charter_seal": "sha256:acee3f96dfae5b2b095ffb4bba212ed06f4b93c6fd57484cbeb33961905dd1fd"
 }

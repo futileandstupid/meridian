@@ -1,4 +1,4 @@
-"""PocketCasts READ_ONLY ConnectorPort with vault URI auth and Alloy drift quarantine (INV-005)."""
+"""PocketCasts READ_ONLY ConnectorPort with vault URI auth & Alloy quarantine (INV-005, 013)."""
 
 import asyncio
 import re
@@ -85,6 +85,7 @@ _POCKETCASTS_WATERMARK_NAMESPACE: Final[str] = "meridian_pocketcasts_episode_wat
 _SECRET_AUDIT_REASON: Final[str] = "meridian PocketCasts READ_ONLY bearer credential resolution"
 _DEFAULT_INGEST_TIMESTAMP: Final[str] = "2026-12-16T00:00:00.000Z"
 _MAX_POCKETCASTS_RESPONSE_BYTES: Final[int] = 524_288
+_MAX_QUARANTINED_BATCH_ITEMS: Final[int] = 500
 _STREAM_CHUNK_BYTES: Final[int] = 16_384
 _MAX_HTTP_ATTEMPTS: Final[int] = 3
 _CAS_MAX_ATTEMPTS: Final[int] = 4
@@ -202,6 +203,7 @@ class PocketCastsIngestBatchReport(BaseModel):
         WIRE_TUPLE_VALIDATOR,
         Field(max_length=500),
     ] = ()
+    quarantined_overflow_count: NonNegativeInt = 0
 
 
 class _PersistedEpisodeWatermark(BaseModel):
@@ -310,6 +312,30 @@ def _normalize_published_iso(raw_ts: str | None, fallback_ts: UtcIsoTimestampStr
     return fallback_ts
 
 
+def _validate_relative_endpoint_path(endpoint_path: str) -> str:
+    if any(ch in endpoint_path for ch in ("?", "#", "\\")):
+        msg = (
+            f"PocketCasts endpoint_path '{endpoint_path}' cannot contain "
+            "query, fragment, or backslash characters (INV-013)."
+        )
+        raise ValueError(msg)
+    if "%2e" in endpoint_path.lower():
+        msg = (
+            f"PocketCasts endpoint_path '{endpoint_path}' cannot contain "
+            "percent-encoded dot-segments (INV-013)."
+        )
+        raise ValueError(msg)
+    raw_segments = endpoint_path.split("/")
+    if any(seg in {".", ".."} for seg in raw_segments):
+        msg = f"PocketCasts endpoint_path '{endpoint_path}' cannot contain dot-segments (INV-013)."
+        raise ValueError(msg)
+    cleaned = "/".join(seg for seg in raw_segments if seg)
+    if not cleaned:
+        msg = "PocketCasts endpoint_path must contain at least one path segment (INV-013)."
+        raise ValueError(msg)
+    return cleaned
+
+
 async def _validate_https_endpoint_url(
     ctx: _PocketCastsRuntimeCtx,
     endpoint_path: str,
@@ -321,13 +347,21 @@ async def _validate_https_endpoint_url(
             f"got '{ctx.config.base_url}' (INV-005)."
         )
         raise ValueError(msg)
+    cleaned_endpoint = _validate_relative_endpoint_path(endpoint_path)
     await validate_public_feed_url(
         str(base),
         require_resolvable_dns=ctx.http_client is None,
     )
-    joined = httpx.URL(f"{str(base).rstrip('/')}/{endpoint_path.lstrip('/')}")
+    base_prefix = base.path.rstrip("/")
+    joined = httpx.URL(f"{str(base).rstrip('/')}/{cleaned_endpoint}")
     if (joined.scheme, joined.host, joined.port) != (base.scheme, base.host, base.port):
         msg = f"PocketCasts endpoint '{joined}' escaped configured origin '{base}'."
+        raise ValueError(msg)
+    if base_prefix and not joined.path.startswith(f"{base_prefix}/"):
+        msg = (
+            f"PocketCasts endpoint path '{joined.path}' escaped configured "
+            f"base path prefix '{base_prefix}' (INV-013)."
+        )
         raise ValueError(msg)
     return joined
 
@@ -485,6 +519,17 @@ def _ingest_raw_episode_item(
         )
         return mq, progress_sec
     return disp, progress_sec
+
+
+def _record_quarantined_item(
+    quarantined: list[MalformedQuarantine],
+    item: MalformedQuarantine,
+    overflow_count: int,
+) -> int:
+    if len(quarantined) < _MAX_QUARANTINED_BATCH_ITEMS:
+        quarantined.append(item)
+        return overflow_count
+    return overflow_count + 1
 
 
 def _episode_state_key(episode_uuid: str) -> IdentifierStr:
@@ -757,6 +802,7 @@ class PocketCastsVerticalConnector:
         default_status = _filter_default_listen_status(filter_mode)
         validated: list[ValidatedCoreEnvelope] = []
         quarantined: list[MalformedQuarantine] = []
+        quarantined_overflow_count = 0
         staged_by_key: dict[IdentifierStr, _StagedEpisodeWatermark] = {}
         for item in entries:
             if len(validated) >= effective_cap:
@@ -777,10 +823,15 @@ class PocketCastsVerticalConnector:
                 ):
                     validated.append(disp)
                 continue
-            quarantined.append(disp)
+            quarantined_overflow_count = _record_quarantined_item(
+                quarantined,
+                disp,
+                quarantined_overflow_count,
+            )
         report = PocketCastsIngestBatchReport(
             validated_envelopes=tuple(validated),
             quarantined_items=tuple(quarantined),
+            quarantined_overflow_count=quarantined_overflow_count,
         )
         _commit_all_staged_watermarks(self._ctx.state_store, staged_by_key)
         return report
