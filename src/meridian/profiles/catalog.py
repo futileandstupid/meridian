@@ -30,6 +30,7 @@ SOFTWARE_ADVISORY_PROFILE: Final[DomainResearchProfile] = DomainResearchProfile(
         "firefox_search_places",
         "firefox_list_open_tabs",
         "capacities_list_spaces",
+        "capacities_list_structures",
         "capacities_search_objects",
         "capacities_read_objects",
         "capacities_publish_draft",
@@ -39,7 +40,7 @@ SOFTWARE_ADVISORY_PROFILE: Final[DomainResearchProfile] = DomainResearchProfile(
     corpus_namespace="meridian_software_advisory",
     max_sources=5,
     timeout_sec=30,
-    default_capacities_mode=CapacitiesDraftMode.MARKDOWN_OBJECT,
+    default_capacities_mode=CapacitiesDraftMode.DAILY_NOTE_APPEND,
     rubric_criteria=(
         DomainRubricCriterion(
             criterion_id="advisory_provenance_and_consensus",
@@ -73,6 +74,7 @@ PERSONAL_SYNTHESIS_PROFILE: Final[DomainResearchProfile] = DomainResearchProfile
         "proton_list_messages",
         "proton_search_messages",
         "capacities_list_spaces",
+        "capacities_list_structures",
         "capacities_search_objects",
         "capacities_read_objects",
         "capacities_publish_draft",
@@ -113,6 +115,8 @@ MEDIA_FEEDS_PROFILE: Final[DomainResearchProfile] = DomainResearchProfile(
         "feeds_search_items",
         "pocketcasts_list_subscriptions",
         "pocketcasts_list_episodes",
+        "capacities_list_spaces",
+        "capacities_list_structures",
         "capacities_search_objects",
         "capacities_read_objects",
         "capacities_publish_draft",
@@ -122,7 +126,7 @@ MEDIA_FEEDS_PROFILE: Final[DomainResearchProfile] = DomainResearchProfile(
     corpus_namespace="meridian_media_feeds",
     max_sources=5,
     timeout_sec=30,
-    default_capacities_mode=CapacitiesDraftMode.MARKDOWN_OBJECT,
+    default_capacities_mode=CapacitiesDraftMode.DAILY_NOTE_APPEND,
     rubric_criteria=(
         DomainRubricCriterion(
             criterion_id="media_episode_provenance_grounding",

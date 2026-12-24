@@ -10,12 +10,10 @@ from collections.abc import Callable, Coroutine, Sequence
 from pathlib import Path
 from typing import Annotated, Final
 
-from augur.connectors import CapacitiesConnectorConfig
+from augur.connectors import CapacitiesConnectorConfig, CapacitiesDraftMode
 from augur.domain import ConnectorPort, MutationPosture
+from augur.gateway import BedrockPortOverrides
 from augur.kernel import HybridWebSearchAdapter
-from bedrock.domain import parse_credential_vault_uri
-from bedrock.index import LanceHybridIndex
-from bedrock.local import LocalCasArtifactLake, LocalSqliteStateStore
 from jezz.agents.providers import GuardedProviderModel
 from jezz.guards import (
     STRICT_FROZEN_CONFIG,
@@ -30,14 +28,22 @@ from mcp.server.mcpserver import MCPServer
 from pydantic import BaseModel, Field
 
 from meridian.connectors import GuardedAsyncHttpClient, GuardedStateStore
-from meridian.gateway.mcp_server import (
+from meridian.gateway.bedrock_runtime import (
+    CapacitiesCliOverrides,
     CapacitiesTomlSection,
-    GuardedConnector,
     GuardedIndexPort,
     GuardedLakePort,
+    build_capacities_connector_config,
+    coalesce_bedrock_manifest_rel,
+    resolve_meridian_bedrock_ports,
+    resolve_meridian_state_store,
+)
+from meridian.gateway.mcp_server import (
+    GuardedConnector,
     GuardedSearchPort,
     McpConnectorIngestReport,
     McpProfilesCatalogReport,
+    MeridianConnectorsToml,
     MeridianMcpDependencies,
     build_meridian_mcp_server,
     load_contained_connectors_toml,
@@ -126,6 +132,7 @@ def _run_coro_sync[T](
 
 def _add_shared_vertical_flags(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--config", dest="config_path", default=None)
+    parser.add_argument("--bedrock-manifest", dest="bedrock_manifest", default=None)
     parser.add_argument("--feed-url", dest="feed_urls", action="append", default=None)
     parser.add_argument(
         "--pocketcasts-credential-uri",
@@ -144,6 +151,7 @@ def _add_profile_and_ingest_parsers(
     p_run.add_argument("--query", dest="query", required=True)
     p_run.add_argument("--dossier-id", dest="dossier_id", default="meridian-cli-01")
     p_run.add_argument("--config", dest="config_path", default=None)
+    p_run.add_argument("--bedrock-manifest", dest="bedrock_manifest", default=None)
     p_run.add_argument("--publish-capacities", dest="publish_capacities", action="store_true")
     p_run.add_argument("--apply", dest="apply", action="store_true", default=False)
     p_run.add_argument("--capacities-space-id", dest="capacities_space_id", default=None)
@@ -152,6 +160,14 @@ def _add_profile_and_ingest_parsers(
         dest="capacities_credential_uri",
         default=None,
     )
+    p_run.add_argument(
+        "--capacities-mode",
+        dest="capacities_mode",
+        choices=tuple(m.value for m in CapacitiesDraftMode),
+        default=None,
+    )
+    p_run.add_argument("--capacities-structure-id", dest="capacities_structure_id", default=None)
+    p_run.add_argument("--capacities-api-version", dest="capacities_api_version", default=None)
 
     p_ing = sub.add_parser(
         "ingest-vertical",
@@ -209,63 +225,90 @@ def _resolve_capacities_config(
 ) -> CapacitiesConnectorConfig | None:
     if active_deps.capacities_config is not None:
         return active_deps.capacities_config
-    space_id = (
-        str(args.capacities_space_id) if args.capacities_space_id is not None else toml_cap.space_id
+    overrides = CapacitiesCliOverrides(
+        space_id=str(args.capacities_space_id) if args.capacities_space_id is not None else None,
+        credential_uri=(
+            str(args.capacities_credential_uri)
+            if args.capacities_credential_uri is not None
+            else None
+        ),
+        api_version=(
+            str(args.capacities_api_version) if args.capacities_api_version is not None else None
+        ),
+        structure_id=(
+            str(args.capacities_structure_id) if args.capacities_structure_id is not None else None
+        ),
     )
-    cred_uri = (
-        str(args.capacities_credential_uri)
-        if args.capacities_credential_uri is not None
-        else toml_cap.credential_uri
-    )
-    if space_id is None or cred_uri is None:
-        return None
-    return CapacitiesConnectorConfig.from_unclamped(
-        space_id=space_id,
-        credential_ref=parse_credential_vault_uri(cred_uri),
-        base_url=toml_cap.base_url,
-        timeout_sec=toml_cap.timeout_sec,
-    )
+    return build_capacities_connector_config(toml_cap, overrides)
 
 
 def _build_cli_profile_deps(
     args: argparse.Namespace,
     root: Path,
+    toml_cfg: MeridianConnectorsToml,
     deps: MeridianCliDependencies | None,
 ) -> ProfileExecutionDeps:
     active = deps if deps is not None else MeridianCliDependencies()
     cfg_rel = str(args.config_path) if args.config_path is not None else None
-    toml_cfg = load_contained_connectors_toml(root, cfg_rel)
+    cli_manifest = str(args.bedrock_manifest) if args.bedrock_manifest is not None else None
+    ports = resolve_meridian_bedrock_ports(
+        root,
+        cli_manifest_rel=cli_manifest,
+        toml_manifest_rel=toml_cfg.bedrock.manifest,
+        overrides=BedrockPortOverrides(
+            artifact_lake=active.artifact_lake,
+            hybrid_index=active.hybrid_index,
+            state_store=active.state_store,
+        ),
+    )
     search = active.search_provider or HybridWebSearchAdapter()
-    lake = active.artifact_lake or LocalCasArtifactLake(
-        ContainedPath.from_parts(root, ".meridian/lake")
-    )
-    index = active.hybrid_index or LanceHybridIndex(
-        ContainedPath.from_parts(root, ".meridian/lancedb")
-    )
-    store = active.state_store or LocalSqliteStateStore(
-        ContainedPath.from_parts(root, ".meridian/state.db")
-    )
     connectors: tuple[ConnectorPort, ...] = (
         active.connectors
         if active.connectors
         else resolve_vertical_connectors(
             root,
             config_rel=cfg_rel,
-            state_store=store,
+            state_store=ports.state_store,
             secret_provider=active.secret_provider,
         )
     )
     return ProfileExecutionDeps(
         search_provider=search,
-        artifact_lake=lake,
-        hybrid_index=index,
+        artifact_lake=ports.artifact_lake,
+        hybrid_index=ports.hybrid_index,
         connectors=connectors,
         capacities_config=_resolve_capacities_config(args, toml_cfg.capacities, active),
-        state_store=store,
+        state_store=ports.state_store,
         secret_provider=active.secret_provider,
         capacities_http_client=active.capacities_http_client,
         synthesizer_runtime_model=active.synthesizer_runtime_model,
         falsifier_runtime_model=active.falsifier_runtime_model,
+    )
+
+
+def _build_cli_profile_request(
+    args: argparse.Namespace,
+    toml_cap: CapacitiesTomlSection,
+) -> ProfileExecutionRequest:
+    publish_flag = bool(args.publish_capacities)
+    apply_flag = publish_flag and bool(args.apply)
+    cap_mode: CapacitiesDraftMode | None = None
+    if args.capacities_mode is not None:
+        cap_mode = CapacitiesDraftMode(str(args.capacities_mode))
+    elif "default_mode" in toml_cap.model_fields_set:
+        cap_mode = toml_cap.default_mode
+    cap_struct = (
+        str(args.capacities_structure_id)
+        if args.capacities_structure_id is not None
+        else toml_cap.default_structure_id
+    )
+    return ProfileExecutionRequest(
+        query=str(args.query),
+        dossier_id=str(args.dossier_id),
+        publish_to_capacities=publish_flag,
+        apply_capacities_write=apply_flag,
+        capacities_mode=cap_mode,
+        capacities_structure_id=cap_struct,
     )
 
 
@@ -276,15 +319,10 @@ def _handle_run_profile(
     stdout: io.TextIOBase,
 ) -> int:
     profile = get_builtin_profile(str(args.profile_id))
-    exec_deps = _build_cli_profile_deps(args, root, deps)
-    publish_flag = bool(args.publish_capacities)
-    apply_flag = publish_flag and bool(args.apply)
-    req = ProfileExecutionRequest(
-        query=str(args.query),
-        dossier_id=str(args.dossier_id),
-        publish_to_capacities=publish_flag,
-        apply_capacities_write=apply_flag,
-    )
+    cfg_rel = str(args.config_path) if args.config_path is not None else None
+    toml_cfg = load_contained_connectors_toml(root, cfg_rel)
+    exec_deps = _build_cli_profile_deps(args, root, toml_cfg, deps)
+    req = _build_cli_profile_request(args, toml_cfg.capacities)
     result = _run_coro_sync(
         execute_domain_profile(profile, req, deps=exec_deps),
         timeout_sec=_resolve_coro_timeout(deps),
@@ -300,8 +338,22 @@ def _resolve_vertical_for_cli(
 ) -> tuple[ConnectorPort, ...]:
     active = deps if deps is not None else MeridianCliDependencies()
     cfg_rel = str(args.config_path) if args.config_path is not None else None
-    if cfg_rel is not None:
-        _ = load_contained_connectors_toml(anchor, cfg_rel)
+    toml_cfg = load_contained_connectors_toml(anchor, cfg_rel)
+    cli_manifest = str(args.bedrock_manifest) if args.bedrock_manifest is not None else None
+    effective_manifest = coalesce_bedrock_manifest_rel(
+        cli_manifest,
+        toml_cfg.bedrock.manifest,
+    )
+    resolved_store = (
+        resolve_meridian_state_store(
+            anchor,
+            cli_manifest_rel=cli_manifest,
+            toml_manifest_rel=toml_cfg.bedrock.manifest,
+            state_store_override=active.state_store,
+        )
+        if effective_manifest is not None
+        else active.state_store
+    )
     if active.connectors:
         return active.connectors
     feeds = tuple(str(u) for u in args.feed_urls) if args.feed_urls else ()
@@ -315,7 +367,7 @@ def _resolve_vertical_for_cli(
         config_rel=cfg_rel,
         feed_urls=feeds,
         pocketcasts_credential_uri=pc_uri,
-        state_store=active.state_store,
+        state_store=resolved_store,
         secret_provider=active.secret_provider,
     )
 
@@ -360,6 +412,7 @@ def _handle_mcp(
     )
     connectors = _resolve_vertical_for_cli(args, mcp_root, deps)
     cfg_rel = str(args.config_path) if args.config_path is not None else None
+    cli_manifest = str(args.bedrock_manifest) if args.bedrock_manifest is not None else None
     mcp_deps = (
         MeridianMcpDependencies(
             search_provider=deps.search_provider,
@@ -380,6 +433,7 @@ def _handle_mcp(
         connectors=connectors,
         session_ceiling=MutationPosture(str(args.posture)),
         config_rel=cfg_rel,
+        bedrock_manifest_rel=cli_manifest,
         runtime_deps=mcp_deps,
     )
     if deps is not None and deps.mcp_runner_override is not None:

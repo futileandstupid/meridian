@@ -48,10 +48,10 @@
       "member_id": ".",
       "language": "python",
       "wall_rating": "compartment_wall",
-      "module_count": 4,
+      "module_count": 5,
       "max_modules": 35,
-      "public_symbol_count": 18,
-      "breaker_count": 18,
+      "public_symbol_count": 25,
+      "breaker_count": 25,
       "topological_rank": 0,
       "redline_status": "existing"
     },
@@ -582,9 +582,25 @@
       "redline_status": "existing"
     },
     {
+      "pin_id": "meridian/gateway::in:BedrockTomlSection",
+      "room_id": "meridian/gateway",
+      "symbol_name": "BedrockTomlSection",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
       "pin_id": "meridian/gateway::in:BoundedCliTimeoutSec",
       "room_id": "meridian/gateway",
       "symbol_name": "BoundedCliTimeoutSec",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/gateway::in:CapacitiesCliOverrides",
+      "room_id": "meridian/gateway",
+      "symbol_name": "CapacitiesCliOverrides",
       "direction": "inbound_port",
       "has_circuit_breaker": true,
       "redline_status": "existing"
@@ -734,6 +750,14 @@
       "redline_status": "existing"
     },
     {
+      "pin_id": "meridian/gateway::in:MeridianBedrockPorts",
+      "room_id": "meridian/gateway",
+      "symbol_name": "MeridianBedrockPorts",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
       "pin_id": "meridian/gateway::in:MeridianCliDependencies",
       "room_id": "meridian/gateway",
       "symbol_name": "MeridianCliDependencies",
@@ -790,9 +814,25 @@
       "redline_status": "existing"
     },
     {
+      "pin_id": "meridian/gateway::in:build_capacities_connector_config",
+      "room_id": "meridian/gateway",
+      "symbol_name": "build_capacities_connector_config",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
       "pin_id": "meridian/gateway::in:build_meridian_mcp_server",
       "room_id": "meridian/gateway",
       "symbol_name": "build_meridian_mcp_server",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/gateway::in:coalesce_bedrock_manifest_rel",
+      "room_id": "meridian/gateway",
+      "symbol_name": "coalesce_bedrock_manifest_rel",
       "direction": "inbound_port",
       "has_circuit_breaker": true,
       "redline_status": "existing"
@@ -809,6 +849,22 @@
       "pin_id": "meridian/gateway::in:main",
       "room_id": "meridian/gateway",
       "symbol_name": "main",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/gateway::in:resolve_meridian_bedrock_ports",
+      "room_id": "meridian/gateway",
+      "symbol_name": "resolve_meridian_bedrock_ports",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/gateway::in:resolve_meridian_state_store",
+      "room_id": "meridian/gateway",
+      "symbol_name": "resolve_meridian_state_store",
       "direction": "inbound_port",
       "has_circuit_breaker": true,
       "redline_status": "existing"
@@ -1162,6 +1218,18 @@
       "guard_kind": "jezz_callable"
     },
     {
+      "breaker_id": "meridian/gateway::cb:BedrockTomlSection",
+      "room_id": "meridian/gateway",
+      "symbol_name": "BedrockTomlSection",
+      "guard_kind": "strict_schema"
+    },
+    {
+      "breaker_id": "meridian/gateway::cb:CapacitiesCliOverrides",
+      "room_id": "meridian/gateway",
+      "symbol_name": "CapacitiesCliOverrides",
+      "guard_kind": "strict_schema"
+    },
+    {
       "breaker_id": "meridian/gateway::cb:CapacitiesTomlSection",
       "room_id": "meridian/gateway",
       "symbol_name": "CapacitiesTomlSection",
@@ -1189,6 +1257,12 @@
       "breaker_id": "meridian/gateway::cb:McpProfilesCatalogReport",
       "room_id": "meridian/gateway",
       "symbol_name": "McpProfilesCatalogReport",
+      "guard_kind": "strict_schema"
+    },
+    {
+      "breaker_id": "meridian/gateway::cb:MeridianBedrockPorts",
+      "room_id": "meridian/gateway",
+      "symbol_name": "MeridianBedrockPorts",
       "guard_kind": "strict_schema"
     },
     {
@@ -1222,9 +1296,21 @@
       "guard_kind": "jezz_callable"
     },
     {
+      "breaker_id": "meridian/gateway::cb:build_capacities_connector_config",
+      "room_id": "meridian/gateway",
+      "symbol_name": "build_capacities_connector_config",
+      "guard_kind": "jezz_callable"
+    },
+    {
       "breaker_id": "meridian/gateway::cb:build_meridian_mcp_server",
       "room_id": "meridian/gateway",
       "symbol_name": "build_meridian_mcp_server",
+      "guard_kind": "jezz_callable"
+    },
+    {
+      "breaker_id": "meridian/gateway::cb:coalesce_bedrock_manifest_rel",
+      "room_id": "meridian/gateway",
+      "symbol_name": "coalesce_bedrock_manifest_rel",
       "guard_kind": "jezz_callable"
     },
     {
@@ -1237,6 +1323,18 @@
       "breaker_id": "meridian/gateway::cb:main",
       "room_id": "meridian/gateway",
       "symbol_name": "main",
+      "guard_kind": "jezz_callable"
+    },
+    {
+      "breaker_id": "meridian/gateway::cb:resolve_meridian_bedrock_ports",
+      "room_id": "meridian/gateway",
+      "symbol_name": "resolve_meridian_bedrock_ports",
+      "guard_kind": "jezz_callable"
+    },
+    {
+      "breaker_id": "meridian/gateway::cb:resolve_meridian_state_store",
+      "room_id": "meridian/gateway",
+      "symbol_name": "resolve_meridian_state_store",
       "guard_kind": "jezz_callable"
     },
     {
@@ -1602,5 +1700,5 @@
   ],
   "invariant_pins": [],
   "redlines": [],
-  "netlist_digest": "sha256:b83cc954c7628e6eeccb2ff05e416672f1294abc8dd8886195022d97295c3191"
+  "netlist_digest": "sha256:cde7b9b095dd30329d14261bfaa6493e9a05a08aa4839638361b6eaaabc5729e"
 }

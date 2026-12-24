@@ -1,0 +1,12 @@
+{
+  "permit_id": "PRM-MERIDIAN-11-MYPY-TEST-TYPING",
+  "mandate_id": "MND-MERIDIAN-11-MYPY-TEST-TYPING",
+  "head_sha": "4fc2b2e2207902175960df1287b90beb274a8fda",
+  "red_attestation_digest": "",
+  "green_test_digest": "sha256:1398ad515802ea8fe4b1e3d0d9865bc4032458bebc094d6ad4404d150705d227",
+  "artifact_digest": "sha256:0f4fe8a8cdd2f282d7cb3e55b6a872193ead450196da2ea2d31fe0993d28c879",
+  "dossier_relpath": ".jezz/dossiers/PRM-MERIDIAN-11-MYPY-TEST-TYPING.json",
+  "contract_obligations_checked": 7,
+  "sealed_at_iso": "2026-12-24T18:42:13Z",
+  "receipt_seal": "sha256:41d20f28509948ec6bafb1c28d56c7323b93e015108907fe1a1c52fd57c78f0c"
+}

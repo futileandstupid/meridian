@@ -1,4 +1,4 @@
-"""Domain research profile runner, rubric verifier, and typed projector (INV-006..007, 011, 014)."""
+"""Domain research profile runner, rubric verifier, & projector (INV-006..007, 011, 014, 016)."""
 
 import asyncio
 import re
@@ -7,6 +7,7 @@ from typing import Annotated, Final
 from alloy.domain import UtcIsoTimestampStr
 from augur.connectors import (
     CapacitiesConnectorConfig,
+    CapacitiesDraftMode,
     CapacitiesDraftPublishReceipt,
     publish_dossier_to_capacities,
 )
@@ -29,7 +30,7 @@ from jezz.guards import (
     jezz_callable,
 )
 from jezz.secrets import GuardedSecretProvider
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, BeforeValidator, Field
 
 from meridian.connectors.feeds import GuardedAsyncHttpClient, GuardedStateStore
 from meridian.domain.bounds import admits_profile_capability_rank
@@ -57,6 +58,15 @@ from meridian.profiles.binder import (
 type GuardedSearchProvider = Annotated[SearchProviderPort, InstanceGuard(SearchProviderPort)]
 type GuardedArtifactLake = Annotated[ArtifactLakePort, InstanceGuard(ArtifactLakePort)]
 type GuardedHybridIndex = Annotated[HybridIndexPort, InstanceGuard(HybridIndexPort)]
+
+
+def _coerce_draft_mode(value: object) -> object:
+    if isinstance(value, str) and not isinstance(value, CapacitiesDraftMode):
+        return CapacitiesDraftMode(value)
+    return value
+
+
+type WireDraftMode = Annotated[CapacitiesDraftMode, BeforeValidator(_coerce_draft_mode)]
 
 _ADVISORY_ID_RE: Final[re.Pattern[str]] = re.compile(
     r"\b(?:CVE-\d{4}-\d{4,7}|GHSA-[0-9a-z]{4}-[0-9a-z]{4}-[0-9a-z]{4})\b",
@@ -86,6 +96,8 @@ class ProfileExecutionRequest(BaseModel):
     dossier_id: IdentifierStr = "meridian-run-01"
     publish_to_capacities: bool = False
     apply_capacities_write: bool = False
+    capacities_mode: WireDraftMode | None = None
+    capacities_structure_id: IdentifierStr | None = None
     require_rubric_pass: bool = True
     validated_at: UtcIsoTimestampStr = DEFAULT_SYNTHESIS_VALIDATED_AT
 
@@ -273,6 +285,32 @@ def project_dossier_to_domain_records(
     )
 
 
+def _resolve_publish_mode_and_structure(
+    profile: DomainResearchProfile,
+    request: ProfileExecutionRequest,
+    capacities_config: CapacitiesConnectorConfig,
+) -> tuple[CapacitiesDraftMode, IdentifierStr | None]:
+    mode = (
+        request.capacities_mode
+        if request.capacities_mode is not None
+        else profile.default_capacities_mode
+    )
+    structure_id = (
+        request.capacities_structure_id
+        if request.capacities_structure_id is not None
+        else capacities_config.default_structure_id
+    )
+    if mode == CapacitiesDraftMode.MARKDOWN_OBJECT and not (
+        structure_id is not None and structure_id.strip()
+    ):
+        msg = (
+            "Applied CapacitiesDraftMode.MARKDOWN_OBJECT publication requires "
+            "'capacities_structure_id' or 'default_structure_id' (INV-016)."
+        )
+        raise ValueError(msg)
+    return mode, structure_id
+
+
 def _preflight_capacities_publish(
     profile: DomainResearchProfile,
     request: ProfileExecutionRequest,
@@ -297,14 +335,15 @@ def _preflight_capacities_publish(
             "publication (INV-006, INV-011)."
         )
         raise ValueError(msg)
-    if request.apply_capacities_write and (
-        deps.capacities_config is None or deps.state_store is None
-    ):
+    if not request.apply_capacities_write:
+        return
+    if deps.capacities_config is None or deps.state_store is None:
         msg = (
             "Applied Capacities draft publication requires 'capacities_config' and "
             "'state_store' in ProfileExecutionDeps (INV-011)."
         )
         raise ValueError(msg)
+    _ = _resolve_publish_mode_and_structure(profile, request, deps.capacities_config)
 
 
 async def _maybe_publish_capacities_draft(
@@ -321,12 +360,18 @@ async def _maybe_publish_capacities_draft(
             "'state_store' in ProfileExecutionDeps (INV-011)."
         )
         raise ValueError(msg)
+    target_mode, structure_id = _resolve_publish_mode_and_structure(
+        profile,
+        request,
+        deps.capacities_config,
+    )
     receipt = await publish_dossier_to_capacities(
         dossier,
         deps.capacities_config,
         state_store=deps.state_store,
         secret_provider=deps.secret_provider,
-        target_mode=profile.default_capacities_mode,
+        target_mode=target_mode,
+        structure_id=structure_id,
         http_client=deps.capacities_http_client,
     )
     return False, receipt

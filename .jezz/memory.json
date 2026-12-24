@@ -135,6 +135,36 @@
         "test_least_privilege_binding_and_three_builtin_profiles",
         "test_transactional_two_file_sealer_rollback_and_positive_seal"
       ]
+    },
+    {
+      "mandate_id": "MND-MERIDIAN-10-V020-RUNTIME-INV015-016",
+      "title": "Slice 6 — Bedrock AWS Runtime Manifest Binding, Capacities OpenAPI v2 Profile Options, and v0.2.0 Pin Sync",
+      "artifact_digest": "a62ef8c9a079c5e015280a230db26858ae62db9728f82204010ccb035d83a251",
+      "invariants": [
+        "INV-015 (meridian.gateway.bedrock_runtime.resolve_meridian_bedrock_ports): MeridianConnectorsToml ([bedrock].manifest) and meridian CLI commands (run-profile, ingest-vertical, mcp) resolve --bedrock-manifest via ContainedPath, preserving offline .meridian/{lake,lancedb,state.db} defaults when omitted and binding S3ArtifactLake, LanceHybridIndex(..., artifact_lake=lake), and DynamoOperationalStateStore via load_bedrock_manifest when supplied.",
+        "INV-016 (meridian.profiles.catalog.list_builtin_profiles): Built-in profiles default default_capacities_mode to DAILY_NOTE_APPEND and admit capacities_list_structures alongside capacities_list_spaces, while CapacitiesTomlSection, meridian run-profile, and MCP profile execution propagate api_version, default_mode, and optional structure_id into CapacitiesConnectorConfig and publish_dossier_to_capacities preserving dry-run default unless --apply is passed."
+      ],
+      "contract_symbols": [
+        "meridian.gateway.bedrock_runtime.resolve_meridian_bedrock_ports",
+        "meridian.gateway.mcp_server.build_meridian_mcp_server",
+        "meridian.gateway.cli.run_meridian_cli",
+        "meridian.profiles.catalog.list_builtin_profiles",
+        "meridian.profiles.runner.execute_domain_profile",
+        "test_meridian_cli_dry_run_and_mcp_connector_wiring",
+        "test_least_privilege_binding_and_three_builtin_profiles",
+        "test_domain_research_profile_invariants_and_typed_outputs"
+      ]
+    },
+    {
+      "mandate_id": "MND-MERIDIAN-11-MYPY-TEST-TYPING",
+      "title": "Align _HermeticDynamoClient protocol parameter variance in gateway tests",
+      "artifact_digest": "0f4fe8a8cdd2f282d7cb3e55b6a872193ead450196da2ea2d31fe0993d28c879",
+      "invariants": [
+        "INV-015 (test_inv015_and_inv016_bedrock_manifest_ports_and_capacities_v2_cli_mcp): _HermeticDynamoClient structurally conforms to _DynamoStateClientProto under strict mypy verification."
+      ],
+      "contract_symbols": [
+        "test_inv015_and_inv016_bedrock_manifest_ports_and_capacities_v2_cli_mcp"
+      ]
     }
   ],
   "architectural_notes": [],

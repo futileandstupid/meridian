@@ -6,12 +6,13 @@ import inspect
 import io
 import shutil
 import tempfile
-from collections.abc import Awaitable, Sequence
+from collections.abc import Awaitable, Mapping, Sequence
 from pathlib import Path
 
 import httpx
 import pytest
 from alloy.domain import ValidatedCoreEnvelope
+from augur.connectors import CapacitiesDraftMode
 from augur.domain import (
     BoundConnectorCapability,
     BoundedHttpTimeoutSec,
@@ -24,6 +25,15 @@ from augur.domain import (
     SearchResultItem,
     posture_to_rank,
 )
+from bedrock.aws import (
+    DynamoAttrValue,
+    DynamoGetItemEnvelope,
+    DynamoOperationalStateStore,
+    DynamoQueryEnvelope,
+    S3ArtifactLake,
+    S3GetObjectEnvelope,
+    S3HeadObjectEnvelope,
+)
 from bedrock.domain import (
     BoundedSearchTopK,
     CasConflictError,
@@ -32,6 +42,7 @@ from bedrock.domain import (
     IndexedPassage,
     ProvenanceSpan,
 )
+from bedrock.index import LanceHybridIndex
 from bedrock.local import LocalCasArtifactLake, LocalSqliteStateStore
 from hypothesis import given
 from hypothesis import strategies as st
@@ -47,15 +58,20 @@ from pydantic_ai.models.test import TestModel
 from meridian.connectors import FeedConnectorConfig, FeedVerticalConnector
 from meridian.domain import DomainProfileRunResult
 from meridian.gateway import (
+    BedrockTomlSection,
     CapacitiesTomlSection,
     FeedsTomlSection,
     McpConnectorIngestReport,
     McpProfilesCatalogReport,
+    MeridianBedrockPorts,
     MeridianCliDependencies,
+    MeridianConnectorsToml,
     MeridianMcpDependencies,
     PocketCastsTomlSection,
     atomic_write_contained_text,
     build_meridian_mcp_server,
+    load_contained_connectors_toml,
+    resolve_meridian_bedrock_ports,
     resolve_vertical_connectors,
     run_meridian_cli,
     seal_meridian_workspace,
@@ -704,3 +720,391 @@ def test_inv014_atomic_write_contained_text_utf8_byte_cap(tmp_path: Path) -> Non
     valid_text = '{"note": "\u00e9\U0001f680"}\n'
     atomic_write_contained_text(valid_cp, valid_text)
     assert valid_cp.resolved_path.read_text(encoding="utf-8") == valid_text
+
+
+class _SimAwsClientError(RuntimeError):
+    """Typed AWS SDK error carrier exposing ``response['Error']['Code']`` without ignores."""
+
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.response: dict[str, dict[str, object]] = {"Error": {"Code": code}}
+
+
+class _HermeticS3Client:
+    """In-memory S3 client double satisfying S3ArtifactLake protocol with LCOM4 == 1."""
+
+    def __init__(self) -> None:
+        self._objects: dict[tuple[str, str], tuple[bytes, str, str, dict[str, str]]] = {}
+
+    def put_object(self, **kwargs: object) -> dict[str, str]:
+        bucket = str(kwargs["Bucket"])
+        key = str(kwargs["Key"])
+        raw_body = kwargs["Body"]
+        body = bytes(raw_body) if isinstance(raw_body, bytes | bytearray) else b""
+        ctype = str(kwargs.get("ContentType", "application/octet-stream"))
+        chk = str(kwargs.get("ChecksumSHA256", ""))
+        raw_meta = kwargs.get("Metadata")
+        meta = {str(k): str(v) for k, v in raw_meta.items()} if isinstance(raw_meta, dict) else {}
+        self._objects[(bucket, key)] = (body, ctype, chk, meta)
+        return {"ETag": '"s3-etag"'}
+
+    def head_object(self, *, Bucket: str, Key: str) -> S3HeadObjectEnvelope:
+        entry = self._objects.get((Bucket, Key))
+        if entry is None:
+            raise _SimAwsClientError("404")
+        body, ctype, chk, meta = entry
+        return {
+            "ContentLength": len(body),
+            "ContentType": ctype,
+            "ChecksumSHA256": chk,
+            "Metadata": meta,
+        }
+
+    def get_object(self, *, Bucket: str, Key: str) -> S3GetObjectEnvelope:
+        entry = self._objects.get((Bucket, Key))
+        if entry is None:
+            raise _SimAwsClientError("NoSuchKey")
+        body, ctype, chk, meta = entry
+        return {
+            "Body": io.BytesIO(body),
+            "ContentLength": len(body),
+            "ContentType": ctype,
+            "ChecksumSHA256": chk,
+            "Metadata": meta,
+        }
+
+
+class _HermeticDynamoClient:
+    """In-memory DynamoDB client double satisfying DynamoOperationalStateStore with LCOM4 == 1."""
+
+    def __init__(self) -> None:
+        self._rows: dict[tuple[str, str, str], dict[str, DynamoAttrValue]] = {}
+
+    def get_item(
+        self,
+        *,
+        TableName: str,
+        Key: Mapping[str, DynamoAttrValue],
+        ConsistentRead: bool = True,
+    ) -> DynamoGetItemEnvelope:
+        _ = ConsistentRead
+        row = self._rows.get((TableName, Key["pk"]["S"], Key["sk"]["S"]))
+        return {"Item": row} if row is not None else {}
+
+    def put_item(
+        self,
+        *,
+        TableName: str,
+        Item: Mapping[str, DynamoAttrValue],
+        ConditionExpression: str,
+        ExpressionAttributeNames: Mapping[str, str] | None = None,
+        ExpressionAttributeValues: Mapping[str, DynamoAttrValue] | None = None,
+    ) -> Mapping[str, str]:
+        _ = ExpressionAttributeNames
+        key = (TableName, Item["pk"]["S"], Item["sk"]["S"])
+        existing = self._rows.get(key)
+        if ConditionExpression == "attribute_not_exists(pk)" and existing is not None:
+            raise _SimAwsClientError("ConditionalCheckFailedException")
+        if ExpressionAttributeValues is not None:
+            exp_ver = ExpressionAttributeValues[":expected_ver"]["N"]
+            if existing is None or existing["version"]["N"] != exp_ver:
+                raise _SimAwsClientError("ConditionalCheckFailedException")
+        self._rows[key] = dict(Item)
+        return {}
+
+    def query(
+        self,
+        *,
+        TableName: str,
+        KeyConditionExpression: str,
+        ExpressionAttributeValues: Mapping[str, DynamoAttrValue],
+        ScanIndexForward: bool = True,
+        Limit: int = 100,
+    ) -> DynamoQueryEnvelope:
+        _ = (KeyConditionExpression, ScanIndexForward)
+        target_pk = ExpressionAttributeValues[":pk"]["S"]
+        matched = [
+            row
+            for (tbl, pk, _sk), row in sorted(self._rows.items())
+            if tbl == TableName and pk == target_pk
+        ][:Limit]
+        return {"Items": matched}
+
+
+_BEDROCK_MANIFEST_SAMPLE: str = (
+    'schema_version = "1.0"\n'
+    'aws_region = "us-east-1"\n'
+    "timeout_sec = 12\n\n"
+    "[lake]\n"
+    'bucket_name = "meridian-sor-lake"\n'
+    'key_prefix = "meridian"\n'
+    "enforce_public_access_block = true\n"
+    "enforce_versioning = true\n"
+    'sse_algorithm = "AES256"\n\n'
+    "[state]\n"
+    'table_name = "meridian_operational_state"\n'
+    'billing_mode = "PAY_PER_REQUEST"\n'
+    "deletion_protection = true\n\n"
+    "[index]\n"
+    'storage_uri = "s3://meridian-sor-lake/lancedb"\n'
+    'table_name = "meridian_passages"\n'
+)
+
+
+def _assert_inv015_manifest_port_binding_and_escapes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ws = ContainedPath.from_parts(tmp_path, "bedrock_ws").resolved_path
+    offline: MeridianBedrockPorts = resolve_meridian_bedrock_ports(ws)
+    assert isinstance(offline.artifact_lake, LocalCasArtifactLake)
+    assert isinstance(offline.hybrid_index, LanceHybridIndex)
+    assert isinstance(offline.state_store, LocalSqliteStateStore)
+    assert offline.manifest_path is None
+
+    atomic_write_contained_text(
+        ContainedPath.from_parts(ws, "infra/bedrock.toml"),
+        _BEDROCK_MANIFEST_SAMPLE,
+    )
+    atomic_write_contained_text(
+        ContainedPath.from_parts(ws, ".meridian/connectors.toml"),
+        '[bedrock]\nmanifest = "infra/bedrock.toml"\n\n'
+        "[capacities]\n"
+        'space_id = "sp-toml-01"\n'
+        'credential_uri = "env://CAP_TOK"\n'
+        'api_version = "2026-03-01"\n'
+        'default_mode = "daily_note_append"\n'
+        'default_structure_id = "struct-toml-01"\n',
+    )
+    loaded_toml: MeridianConnectorsToml = load_contained_connectors_toml(ws)
+    assert loaded_toml.bedrock == BedrockTomlSection(manifest="infra/bedrock.toml")
+    assert loaded_toml.capacities.default_mode == CapacitiesDraftMode.DAILY_NOTE_APPEND
+    assert loaded_toml.capacities.default_structure_id == "struct-toml-01"
+    assert loaded_toml.capacities.api_version == "2026-03-01"
+
+    monkeypatch.setattr(
+        "lancedb.connect",
+        lambda _uri: object(),
+    )
+    aws_ports = resolve_meridian_bedrock_ports(
+        ws,
+        toml_manifest_rel=loaded_toml.bedrock.manifest,
+    )
+    assert isinstance(aws_ports.artifact_lake, S3ArtifactLake)
+    assert isinstance(aws_ports.hybrid_index, LanceHybridIndex)
+    assert isinstance(aws_ports.state_store, DynamoOperationalStateStore)
+    assert aws_ports.manifest_path is not None
+    assert aws_ports.manifest_path.relative_posix == "infra/bedrock.toml"
+
+    for escape_argv in (
+        ("run-profile", "--query", "probe", "--bedrock-manifest", "../escape.toml"),
+        ("ingest-vertical", "--bedrock-manifest", "../escape.toml"),
+        ("mcp", "--bedrock-manifest", "../escape.toml"),
+    ):
+        rc_esc, _out_esc, err_esc = _run_cli_capture(escape_argv, ws)
+        assert rc_esc == 1 and "meridian error:" in err_esc
+
+
+async def test_inv015_and_inv016_bedrock_manifest_ports_and_capacities_v2_cli_mcp(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """CLI and MCP wire [bedrock] S3/Lance/Dynamo ports and Capacities OpenAPI v2 options."""
+    _assert_inv015_manifest_port_binding_and_escapes(tmp_path, monkeypatch)
+
+    ws = ContainedPath.from_parts(tmp_path, "bedrock_e2e").resolved_path
+    atomic_write_contained_text(
+        ContainedPath.from_parts(ws, "bedrock.toml"),
+        _BEDROCK_MANIFEST_SAMPLE,
+    )
+    atomic_write_contained_text(
+        ContainedPath.from_parts(ws, ".meridian/connectors.toml"),
+        '[bedrock]\nmanifest = "bedrock.toml"\n\n'
+        "[capacities]\n"
+        'space_id = "sp-mcp-01"\n'
+        'credential_uri = "env://CAP_TOK"\n'
+        'api_version = "2026-03-01"\n'
+        'default_mode = "daily_note_append"\n'
+        'default_structure_id = "struct-mcp-01"\n',
+    )
+    s3_lake = S3ArtifactLake(
+        "meridian-sor-lake",
+        key_prefix="meridian",
+        client=_HermeticS3Client(),
+    )
+    dynamo_store = DynamoOperationalStateStore(
+        "meridian_operational_state",
+        client=_HermeticDynamoClient(),
+    )
+    doc_text = "Critical CVE-2026-5511 advisory archived in S3 lake."
+    s3_rec = s3_lake.put_blob(doc_text.encode("utf-8"), media_type="text/plain")
+    assert s3_rec.artifact_uri.startswith("s3://meridian-sor-lake/meridian/sha256/")
+    span = ProvenanceSpan(
+        artifact_uri=s3_rec.artifact_uri,
+        artifact_sha256=s3_rec.sha256_hex,
+        start_byte=0,
+        end_byte=s3_rec.size_bytes,
+    )
+    synth = TestModel(
+        custom_output_args={
+            "claims": [
+                {
+                    "claim_id": "clm-aws-1",
+                    "statement": doc_text,
+                    "confidence": 0.92,
+                    "provenance_spans": [span.model_dump()],
+                }
+            ]
+        }
+    )
+    fals = TestModel(
+        custom_output_args={
+            "outcome": "supported",
+            "rationale": "Confirmed in S3 artifact.",
+            "contradicting_spans": [],
+        }
+    )
+    cap_calls: list[tuple[str, str, bytes]] = []
+
+    def _http_handler(req: httpx.Request) -> httpx.Response:
+        if req.url.path == "/rss.xml":
+            return httpx.Response(200, content=_RSS_WIRE_XML)
+        cap_calls.append(
+            (
+                req.url.path,
+                req.headers.get("X-Capacities-Api-Version", ""),
+                req.content,
+            )
+        )
+        return httpx.Response(200, json={"id": "cap-aws-01"})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(_http_handler)) as mock_http:
+        feed_conn = FeedVerticalConnector(
+            FeedConnectorConfig.from_unclamped(feed_urls=("https://feeds.example.com/rss.xml",)),
+            state_store=dynamo_store,
+            http_client=mock_http,
+        )
+        cli_deps = MeridianCliDependencies(
+            search_provider=_HermeticSearch(doc_text),
+            artifact_lake=s3_lake,
+            hybrid_index=_InMemoryIndex(),
+            state_store=dynamo_store,
+            secret_provider=_HermeticVault({"env://CAP_TOK": "cap-val"}),
+            capacities_http_client=mock_http,
+            connectors=(feed_conn,),
+            synthesizer_runtime_model=synth,
+            falsifier_runtime_model=fals,
+        )
+        for profile_id in ("software_advisory", "personal_synthesis", "media_feeds"):
+            rc_dry, out_dry, _ = _run_cli_capture(
+                (
+                    "run-profile",
+                    "--profile",
+                    profile_id,
+                    "--query",
+                    "CVE-2026-5511",
+                    "--bedrock-manifest",
+                    "bedrock.toml",
+                    "--publish-capacities",
+                    "--capacities-mode",
+                    "markdown_object",
+                    "--capacities-structure-id",
+                    "struct-cli-01",
+                    "--capacities-api-version",
+                    "2026-03-01",
+                ),
+                ws,
+                deps=cli_deps,
+            )
+            assert rc_dry == 0
+            parsed_dry = DomainProfileRunResult.model_validate_json(out_dry)
+            assert parsed_dry.capacities_dry_run is True
+            assert cap_calls == []
+
+        rc_apply, out_apply, _ = _run_cli_capture(
+            (
+                "run-profile",
+                "--profile",
+                "software_advisory",
+                "--query",
+                "CVE-2026-5511",
+                "--bedrock-manifest",
+                "bedrock.toml",
+                "--publish-capacities",
+                "--apply",
+                "--capacities-mode",
+                "markdown_object",
+                "--capacities-structure-id",
+                "struct-cli-01",
+                "--capacities-api-version",
+                "2026-03-01",
+            ),
+            ws,
+            deps=cli_deps,
+        )
+        assert rc_apply == 0
+        parsed_apply = DomainProfileRunResult.model_validate_json(out_apply)
+        assert parsed_apply.capacities_dry_run is False
+        assert cap_calls[-1][0] == "/object/markdown"
+        assert cap_calls[-1][1] == "2026-03-01"
+        assert b"struct-cli-01" in cap_calls[-1][2]
+
+        await _assert_inv015_inv016_ingest_and_mcp_toml(
+            ws,
+            cli_deps,
+            dynamo_store,
+            feed_conn,
+            cap_calls,
+        )
+
+
+async def _assert_inv015_inv016_ingest_and_mcp_toml(
+    ws: Path,
+    cli_deps: MeridianCliDependencies,
+    dynamo_store: DynamoOperationalStateStore,
+    feed_conn: ConnectorPort,
+    cap_calls: list[tuple[str, str, bytes]],
+) -> None:
+    rc_ing, out_ing, _ = _run_cli_capture(
+        (
+            "ingest-vertical",
+            "--connector",
+            "feeds",
+            "--bedrock-manifest",
+            "bedrock.toml",
+        ),
+        ws,
+        deps=cli_deps,
+    )
+    assert rc_ing == 0
+    assert McpConnectorIngestReport.model_validate_json(out_ing).envelopes_ingested == 1
+    assert dynamo_store.list_namespace_keys("meridian_vertical_feed_watermarks") != ()
+
+    mcp_server = build_meridian_mcp_server(
+        ws,
+        connectors=(feed_conn,),
+        bedrock_manifest_rel="bedrock.toml",
+        runtime_deps=MeridianMcpDependencies(
+            search_provider=cli_deps.search_provider,
+            artifact_lake=cli_deps.artifact_lake,
+            hybrid_index=cli_deps.hybrid_index,
+            state_store=dynamo_store,
+            secret_provider=cli_deps.secret_provider,
+            capacities_http_client=cli_deps.capacities_http_client,
+            synthesizer_model_override=cli_deps.synthesizer_runtime_model,
+            falsifier_model_override=cli_deps.falsifier_runtime_model,
+        ),
+    )
+    assert mcp_server.version == "0.2.0"
+    _ = await mcp_server.call_tool(
+        "meridian_run_profile",
+        {
+            "profile_id": "software_advisory",
+            "query": "MCP TOML Capacities config wiring",
+            "dossier_id": "dos-mcp-aws-01",
+            "publish_capacities": True,
+            "apply_capacities_write": True,
+        },
+    )
+    assert cap_calls[-1][0] == "/blocks/daily-note/append"
+    assert cap_calls[-1][1] == "2026-03-01"

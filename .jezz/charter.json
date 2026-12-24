@@ -345,6 +345,92 @@
         "Mutating upstream augur research kernel or bedrock persistence port protocols."
       ],
       "open_ambiguities": []
+    },
+    {
+      "mandate_id": "MND-MERIDIAN-10-V020-RUNTIME-INV015-016",
+      "title": "Slice 6 — Bedrock AWS Runtime Manifest Binding, Capacities OpenAPI v2 Profile Options, and v0.2.0 Pin Sync",
+      "objective": "Advance augur and conduit pins to v0.2.0, implement resolve_meridian_bedrock_ports binding offline LocalCas/Lance/Sqlite or AWS S3ArtifactLake/LanceHybridIndex/DynamoOperationalStateStore via ContainedPath --bedrock-manifest and [bedrock].manifest, default all built-in profiles to CapacitiesDraftMode.DAILY_NOTE_APPEND with capacities_list_structures, and wire Capacities OpenAPI v2 flags and TOML options across CLI and MCP.",
+      "invariants": [
+        {
+          "invariant_id": "INV-015",
+          "statement": "MeridianConnectorsToml ([bedrock].manifest) and meridian CLI commands (run-profile, ingest-vertical, mcp) resolve --bedrock-manifest via ContainedPath, preserving offline .meridian/{lake,lancedb,state.db} defaults when omitted and binding S3ArtifactLake, LanceHybridIndex(..., artifact_lake=lake), and DynamoOperationalStateStore via load_bedrock_manifest when supplied.",
+          "verification_symbol": "meridian.gateway.bedrock_runtime.resolve_meridian_bedrock_ports"
+        },
+        {
+          "invariant_id": "INV-016",
+          "statement": "Built-in profiles default default_capacities_mode to DAILY_NOTE_APPEND and admit capacities_list_structures alongside capacities_list_spaces, while CapacitiesTomlSection, meridian run-profile, and MCP profile execution propagate api_version, default_mode, and optional structure_id into CapacitiesConnectorConfig and publish_dossier_to_capacities preserving dry-run default unless --apply is passed.",
+          "verification_symbol": "meridian.profiles.catalog.list_builtin_profiles"
+        }
+      ],
+      "write_scopes": [
+        {
+          "scope_id": "scope_meridian_gateway_v020",
+          "owned_files": [
+            ".gitignore",
+            "pyproject.toml",
+            "src/meridian/gateway/__init__.py",
+            "src/meridian/gateway/bedrock_runtime.py",
+            "src/meridian/gateway/cli.py",
+            "src/meridian/gateway/mcp_server.py"
+          ],
+          "contract_symbols": [
+            "meridian.gateway.bedrock_runtime.resolve_meridian_bedrock_ports",
+            "meridian.gateway.mcp_server.build_meridian_mcp_server",
+            "meridian.gateway.cli.run_meridian_cli"
+          ],
+          "depends_on": []
+        },
+        {
+          "scope_id": "scope_meridian_profiles_v020",
+          "owned_files": [
+            "src/meridian/profiles/catalog.py",
+            "src/meridian/profiles/runner.py"
+          ],
+          "contract_symbols": [
+            "meridian.profiles.catalog.list_builtin_profiles",
+            "meridian.profiles.runner.execute_domain_profile"
+          ],
+          "depends_on": []
+        },
+        {
+          "scope_id": "scope_v020_tests",
+          "owned_files": [
+            "tests/test_domain_profiles_and_schemas.py",
+            "tests/test_gateway_cli_and_mcp.py",
+            "tests/test_profiles_and_runner.py"
+          ],
+          "contract_symbols": [
+            "test_meridian_cli_dry_run_and_mcp_connector_wiring",
+            "test_least_privilege_binding_and_three_builtin_profiles",
+            "test_domain_research_profile_invariants_and_typed_outputs"
+          ],
+          "depends_on": [
+            "scope_meridian_gateway_v020",
+            "scope_meridian_profiles_v020"
+          ]
+        }
+      ],
+      "required_dependencies": [
+        {
+          "package": "augur",
+          "version_constraint": ">=0.2.0",
+          "scope": "runtime",
+          "import_root": "",
+          "ecosystem": null
+        },
+        {
+          "package": "conduit",
+          "version_constraint": ">=0.2.0",
+          "scope": "runtime",
+          "import_root": "",
+          "ecosystem": null
+        }
+      ],
+      "consultation_targets": [],
+      "out_of_scope": [
+        "Mutating upstream augur research kernel or bedrock persistence port protocols."
+      ],
+      "open_ambiguities": []
     }
   ],
   "mandate_dependencies": [],
@@ -488,7 +574,35 @@
       ],
       "escalated_triggers": [],
       "rationale": "Mandate fits within JBC-COG-006 floorplate ceilings without uncontained satellite shear."
+    },
+    {
+      "mandate_id": "MND-MERIDIAN-10-V020-RUNTIME-INV015-016",
+      "disposition": "in_package",
+      "existing_prod_modules": 15,
+      "projected_package_modules": 16,
+      "max_package_modules": 100,
+      "exceeds_package_ceiling": false,
+      "projected_compartment_modules": 5,
+      "max_compartment_modules": 35,
+      "exceeds_compartment_ceiling": false,
+      "inbound_core_importers": 2,
+      "is_zero_fan_in_satellite": false,
+      "public_api_sufficient": false,
+      "net_new_runtime_deps": [],
+      "baseline_triggers": [
+        "constrained_domain",
+        "external_boundary",
+        "universal"
+      ],
+      "mandate_triggers": [
+        "constrained_domain",
+        "external_boundary",
+        "universal",
+        "verification_suite"
+      ],
+      "escalated_triggers": [],
+      "rationale": "Mandate fits within JBC-COG-006 floorplate ceilings without uncontained satellite shear."
     }
   ],
-  "charter_seal": "sha256:acee3f96dfae5b2b095ffb4bba212ed06f4b93c6fd57484cbeb33961905dd1fd"
+  "charter_seal": "sha256:41808d73638c894f3975a3d0483569e5aca35763713e3604f68554932173d561"
 }

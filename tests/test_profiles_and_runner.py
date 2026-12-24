@@ -8,7 +8,11 @@ from pathlib import Path
 import httpx
 import pytest
 from alloy.domain import ValidatedCoreEnvelope
-from augur.connectors import CapacitiesConnector, CapacitiesConnectorConfig
+from augur.connectors import (
+    CapacitiesConnector,
+    CapacitiesConnectorConfig,
+    CapacitiesDraftMode,
+)
 from augur.domain import (
     BoundConnectorCapability,
     BoundedHttpTimeoutSec,
@@ -745,3 +749,110 @@ def test_inv014_clause_window_negated_severity_stripping() -> None:
         records = project_dossier_to_domain_records(SOFTWARE_ADVISORY_PROFILE, dossier)
         assert isinstance(records[0], SoftwareAdvisoryFinding)
         assert records[0].severity == expected_sev
+
+
+async def test_inv016_builtin_profiles_daily_note_default_and_capacities_v2_modes(
+    tmp_path: Path,
+) -> None:
+    """Profiles default to DAILY_NOTE_APPEND and propagate Capacities v2 mode and structure_id."""
+    for profile in (SOFTWARE_ADVISORY_PROFILE, PERSONAL_SYNTHESIS_PROFILE, MEDIA_FEEDS_PROFILE):
+        assert profile.default_capacities_mode == CapacitiesDraftMode.DAILY_NOTE_APPEND
+        assert "capacities_list_spaces" in profile.allowed_capability_names
+        assert "capacities_list_structures" in profile.allowed_capability_names
+
+    lake = LocalCasArtifactLake(ContainedPath.from_parts(tmp_path, "inv016_lake"))
+    state_store = LocalSqliteStateStore(ContainedPath.from_parts(tmp_path, "inv016_state.db"))
+    doc_text = "Critical CVE-2026-7711 advisory in transport framing layer < 3.1.0."
+    rec = lake.put_blob(doc_text.encode("utf-8"), media_type="text/plain")
+    span = ProvenanceSpan(
+        artifact_uri=rec.artifact_uri,
+        artifact_sha256=rec.sha256_hex,
+        start_byte=0,
+        end_byte=rec.size_bytes,
+    )
+    synth_model = TestModel(
+        custom_output_args={
+            "claims": [
+                {
+                    "claim_id": "clm-v2-1",
+                    "statement": doc_text,
+                    "confidence": 0.94,
+                    "provenance_spans": [span.model_dump()],
+                }
+            ]
+        }
+    )
+    falsifier_ok = TestModel(
+        custom_output_args={
+            "outcome": "supported",
+            "rationale": "Confirmed in archived advisory.",
+            "contradicting_spans": [],
+        }
+    )
+    search = _HermeticSearchProvider(
+        "https://advisories.example.com/CVE-2026-7711",
+        "CVE-2026-7711",
+        doc_text,
+    )
+    captured_requests: list[tuple[str, str, bytes]] = []
+
+    def _cap_v2_handler(request: httpx.Request) -> httpx.Response:
+        captured_requests.append(
+            (
+                request.url.path,
+                request.headers.get("X-Capacities-Api-Version", ""),
+                request.content,
+            )
+        )
+        return httpx.Response(200, json={"id": "cap-v2-obj-01"})
+
+    vault = _HermeticVault({"env://CAP_V2_TOK": "cap-v2-secret"})
+    cap_cfg = CapacitiesConnectorConfig.from_unclamped(
+        space_id="space-v2-01",
+        credential_ref=parse_credential_vault_uri("env://CAP_V2_TOK"),
+        api_version="2026-03-01",
+        default_structure_id="struct-default-01",
+    )
+    async with httpx.AsyncClient(transport=httpx.MockTransport(_cap_v2_handler)) as cap_http:
+        deps = ProfileExecutionDeps(
+            search_provider=search,
+            artifact_lake=lake,
+            hybrid_index=_InMemoryHybridIndex(),
+            capacities_config=cap_cfg,
+            state_store=state_store,
+            secret_provider=vault,
+            capacities_http_client=cap_http,
+            synthesizer_runtime_model=synth_model,
+            falsifier_runtime_model=falsifier_ok,
+        )
+        daily_res = await execute_domain_profile(
+            SOFTWARE_ADVISORY_PROFILE,
+            ProfileExecutionRequest(
+                query="Publish quota-safe daily note",
+                dossier_id="dos_v2_daily",
+                publish_to_capacities=True,
+                apply_capacities_write=True,
+            ),
+            deps=deps,
+        )
+        assert daily_res.capacities_dry_run is False
+        assert daily_res.capacities_receipt is not None
+        assert captured_requests[-1][0] == "/blocks/daily-note/append"
+        assert captured_requests[-1][1] == "2026-03-01"
+
+        obj_res = await execute_domain_profile(
+            MEDIA_FEEDS_PROFILE,
+            ProfileExecutionRequest(
+                query="Publish structured markdown object",
+                dossier_id="dos_v2_obj",
+                publish_to_capacities=True,
+                apply_capacities_write=True,
+                capacities_mode=CapacitiesDraftMode.MARKDOWN_OBJECT,
+                capacities_structure_id="struct-override-02",
+            ),
+            deps=deps,
+        )
+        assert obj_res.capacities_dry_run is False
+        assert obj_res.capacities_receipt is not None
+        assert captured_requests[-1][0] == "/object/markdown"
+        assert b"struct-override-02" in captured_requests[-1][2]
