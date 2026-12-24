@@ -32,6 +32,7 @@ from meridian.domain.schemas import (
     SoftwareAdvisoryFinding,
     project_domain_record_to_envelope,
 )
+from meridian.profiles import list_builtin_profiles
 
 _FORBIDDEN_DOMAIN_IMPORT_ROOTS: frozenset[str] = frozenset({"httpx", "xml", "mcp"})
 
@@ -579,3 +580,84 @@ def test_hypothesis_profile_rejects_same_vendor_and_empty_provenance_spans(
             summary="Empty byte span must fail.",
             provenance_spans=(empty_span,),
         )
+
+
+def test_inv015_inv016_s3_provenance_and_builtin_daily_note_defaults() -> None:
+    """Built-in profiles default to DAILY_NOTE_APPEND and DomainProfileRunResult closes on s3://."""
+    profiles = list_builtin_profiles()
+    assert len(profiles) == 3
+    for profile in profiles:
+        assert profile.default_capacities_mode == CapacitiesDraftMode.DAILY_NOTE_APPEND
+        assert "capacities_list_spaces" in profile.allowed_capability_names
+        assert "capacities_list_structures" in profile.allowed_capability_names
+
+    raw_blob = b"S3 archived CVE-2026-8888 advisory payload for provenance closure."
+    digest = compute_sha256_hex(raw_blob)
+    s3_uri = f"s3://meridian-sor-lake/bedrock/sha256/{digest[:2]}/{digest}"
+    s3_receipt = ArtifactWriteReceipt(
+        artifact_uri=s3_uri,
+        sha256_hex=digest,
+        size_bytes=len(raw_blob),
+        media_type="text/plain",
+    )
+    s3_span = ProvenanceSpan(
+        artifact_uri=s3_uri,
+        artifact_sha256=digest,
+        start_byte=0,
+        end_byte=len(raw_blob),
+    )
+    dossier = EpistemicDossier(
+        dossier_id="DOS-S3-01",
+        query="Verify s3:// provenance span closure",
+        synthesizer_model="google:gemini-3.8-flash",
+        falsifier_model="anthropic:claude-sonnet-4-6",
+        archived_artifacts=(s3_receipt,),
+        claims=(
+            SynthesizedClaim(
+                claim_id="CLM-S3-01",
+                statement="CVE-2026-8888 mitigated in release 2.0.0.",
+                confidence=0.93,
+                provenance_spans=(s3_span,),
+            ),
+        ),
+        verdicts=(
+            FalsificationVerdict(
+                claim_id="CLM-S3-01",
+                reviewer_model="anthropic:claude-sonnet-4-6",
+                outcome=ClaimDisposition.SUPPORTED,
+                rationale="Verified against S3 artifact blob.",
+            ),
+        ),
+    )
+    finding = SoftwareAdvisoryFinding(
+        finding_id="ADV-S3-01",
+        claim_id="CLM-S3-01",
+        advisory_id="CVE-2026-8888",
+        package_or_component="meridian_software_advisory",
+        severity=AdvisorySeverity.HIGH,
+        summary="CVE-2026-8888 mitigated in release 2.0.0.",
+        confidence=0.93,
+        provenance_spans=(s3_span,),
+    )
+    audit = DomainRubricAuditReport(
+        profile_id="software_advisory",
+        passed=True,
+        supported_claim_count=1,
+        refuted_claim_count=0,
+        distinct_artifact_count=1,
+        criterion_results=(
+            DomainRubricCriterionResult(
+                criterion_id="advisory_provenance_and_consensus",
+                passed=True,
+                detail="Passed S3 provenance audit.",
+            ),
+        ),
+    )
+    res = DomainProfileRunResult(
+        profile_id="software_advisory",
+        profile_kind=DomainProfileKind.SOFTWARE_ADVISORY,
+        dossier=dossier,
+        domain_records=(finding,),
+        rubric_audit=audit,
+    )
+    assert res.domain_records[0].provenance_spans[0].artifact_uri == s3_uri

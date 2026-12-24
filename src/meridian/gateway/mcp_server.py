@@ -3,6 +3,7 @@
 import asyncio
 import tomllib
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Final
 
@@ -18,15 +19,9 @@ from augur.domain import (
     SearchProviderPort,
     admits_callable_posture,
 )
+from augur.gateway import BedrockPortOverrides
 from augur.kernel import HybridWebSearchAdapter
-from bedrock.domain import (
-    ArtifactLakePort,
-    HybridIndexPort,
-    OperationalStatePort,
-    parse_credential_vault_uri,
-)
-from bedrock.index import LanceHybridIndex
-from bedrock.local import LocalCasArtifactLake, LocalSqliteStateStore
+from bedrock.domain import OperationalStatePort, parse_credential_vault_uri
 from jezz.agents.providers import GuardedProviderModel
 from jezz.guards import (
     STRICT_FROZEN_CONFIG,
@@ -59,6 +54,16 @@ from meridian.domain import (
     DomainProfileRunResult,
     DomainResearchProfile,
 )
+from meridian.gateway.bedrock_runtime import (
+    BedrockTomlSection,
+    CapacitiesTomlSection,
+    GuardedIndexPort,
+    GuardedLakePort,
+    build_capacities_connector_config,
+    coalesce_bedrock_manifest_rel,
+    resolve_meridian_bedrock_ports,
+    resolve_meridian_state_store,
+)
 from meridian.profiles import (
     ProfileExecutionDeps,
     ProfileExecutionRequest,
@@ -71,11 +76,9 @@ type GuardedMcpServer = Annotated[MCPServer[object], InstanceGuard(MCPServer)]
 type GuardedConnector = Annotated[ConnectorPort, InstanceGuard(ConnectorPort)]
 type ConnectorSeq = Annotated[Sequence[GuardedConnector], Field(max_length=32)]
 type GuardedSearchPort = Annotated[SearchProviderPort, InstanceGuard(SearchProviderPort)]
-type GuardedLakePort = Annotated[ArtifactLakePort, InstanceGuard(ArtifactLakePort)]
-type GuardedIndexPort = Annotated[HybridIndexPort, InstanceGuard(HybridIndexPort)]
 
 DEFAULT_CONNECTORS_TOML_REL: Final[str] = ".meridian/connectors.toml"
-_SERVER_VERSION: Final[str] = "0.1.0"
+_SERVER_VERSION: Final[str] = "0.2.0"
 _MCP_HANDLER_TIMEOUT_SEC: Final[float] = 120.0
 _INSTRUCTIONS: Final[str] = (
     "Meridian Domain Research Profiles & Vertical Connector Hub. Exposes least-privilege "
@@ -131,25 +134,12 @@ class PocketCastsTomlSection(BaseModel):
     base_backoff_ms: NonNegativeInt = 250
 
 
-class CapacitiesTomlSection(BaseModel):
-    """TOML configuration section for optional Capacities draft publication."""
-
-    model_config = STRICT_FROZEN_CONFIG
-
-    space_id: IdentifierStr | None = None
-    credential_uri: ShortText | None = Field(
-        default=None,
-        validation_alias=AliasChoices("credential_uri", "credential_ref"),
-    )
-    base_url: HttpUrlStr = "https://api.capacities.io"
-    timeout_sec: BoundedHttpTimeoutSec = 15
-
-
 class MeridianConnectorsToml(BaseModel):
     """Workspace-contained ``.meridian/connectors.toml`` schema."""
 
     model_config = STRICT_FROZEN_CONFIG
 
+    bedrock: BedrockTomlSection = Field(default_factory=BedrockTomlSection)
     feeds: FeedsTomlSection = Field(default_factory=FeedsTomlSection)
     pocketcasts: PocketCastsTomlSection = Field(default_factory=PocketCastsTomlSection)
     capacities: CapacitiesTomlSection = Field(default_factory=CapacitiesTomlSection)
@@ -211,6 +201,17 @@ class McpConnectorIngestReport(BaseModel):
     ] = ()
 
 
+@dataclass(frozen=True)
+class _McpRuntimeCtx:
+    anchor: Path
+    config_rel: ShortText | None
+    bedrock_manifest_rel: ShortText | None
+    active_connectors: tuple[ConnectorPort, ...]
+    admitted_specs: tuple[ConnectorCapabilitySpec, ...]
+    effective_rank: MutationPostureRank
+    runtime_deps: MeridianMcpDependencies | None
+
+
 @jezz_callable
 def load_contained_connectors_toml(
     anchor_root: Path,
@@ -251,12 +252,18 @@ def resolve_vertical_connectors(
         else toml_cfg.pocketcasts.credential_uri
     )
     if not merged_feeds and pc_uri is None:
+        if toml_cfg.bedrock.manifest is not None:
+            _ = resolve_meridian_state_store(
+                resolved_anchor,
+                toml_manifest_rel=toml_cfg.bedrock.manifest,
+                state_store_override=state_store,
+            )
         return ()
 
-    active_store: OperationalStatePort = (
-        state_store
-        if state_store is not None
-        else LocalSqliteStateStore(ContainedPath.from_parts(resolved_anchor, ".meridian/state.db"))
+    active_store: OperationalStatePort = resolve_meridian_state_store(
+        resolved_anchor,
+        toml_manifest_rel=toml_cfg.bedrock.manifest,
+        state_store_override=state_store,
     )
     built: list[ConnectorPort] = []
     if merged_feeds:
@@ -319,62 +326,61 @@ def _register_connector_tools(
 
 
 def _build_mcp_profile_deps(
-    anchor: Path,
-    connectors: Sequence[ConnectorPort],
-    runtime_deps: MeridianMcpDependencies | None,
+    ctx: _McpRuntimeCtx,
+    toml_cfg: MeridianConnectorsToml,
 ) -> ProfileExecutionDeps:
+    rd = ctx.runtime_deps
+    ports = resolve_meridian_bedrock_ports(
+        ctx.anchor,
+        cli_manifest_rel=ctx.bedrock_manifest_rel,
+        toml_manifest_rel=toml_cfg.bedrock.manifest,
+        overrides=BedrockPortOverrides(
+            artifact_lake=(rd.artifact_lake if rd is not None else None),
+            hybrid_index=(rd.hybrid_index if rd is not None else None),
+            state_store=(rd.state_store if rd is not None else None),
+        ),
+    )
     search = (
-        runtime_deps.search_provider
-        if (runtime_deps is not None and runtime_deps.search_provider is not None)
+        rd.search_provider
+        if (rd is not None and rd.search_provider is not None)
         else HybridWebSearchAdapter()
     )
-    lake = (
-        runtime_deps.artifact_lake
-        if (runtime_deps is not None and runtime_deps.artifact_lake is not None)
-        else LocalCasArtifactLake(ContainedPath.from_parts(anchor, ".meridian/lake"))
-    )
-    index = (
-        runtime_deps.hybrid_index
-        if (runtime_deps is not None and runtime_deps.hybrid_index is not None)
-        else LanceHybridIndex(ContainedPath.from_parts(anchor, ".meridian/lancedb"))
-    )
-    store = (
-        runtime_deps.state_store
-        if (runtime_deps is not None and runtime_deps.state_store is not None)
-        else LocalSqliteStateStore(ContainedPath.from_parts(anchor, ".meridian/state.db"))
+    cap_cfg = (
+        rd.capacities_config
+        if (rd is not None and rd.capacities_config is not None)
+        else build_capacities_connector_config(toml_cfg.capacities)
     )
     return ProfileExecutionDeps(
         search_provider=search,
-        artifact_lake=lake,
-        hybrid_index=index,
-        connectors=tuple(connectors),
-        capacities_config=(runtime_deps.capacities_config if runtime_deps is not None else None),
-        state_store=store,
-        secret_provider=(runtime_deps.secret_provider if runtime_deps is not None else None),
-        capacities_http_client=(
-            runtime_deps.capacities_http_client if runtime_deps is not None else None
-        ),
-        synthesizer_runtime_model=(
-            runtime_deps.synthesizer_model_override if runtime_deps is not None else None
-        ),
-        falsifier_runtime_model=(
-            runtime_deps.falsifier_model_override if runtime_deps is not None else None
-        ),
+        artifact_lake=ports.artifact_lake,
+        hybrid_index=ports.hybrid_index,
+        connectors=ctx.active_connectors,
+        capacities_config=cap_cfg,
+        state_store=ports.state_store,
+        secret_provider=(rd.secret_provider if rd is not None else None),
+        capacities_http_client=(rd.capacities_http_client if rd is not None else None),
+        synthesizer_runtime_model=(rd.synthesizer_model_override if rd is not None else None),
+        falsifier_runtime_model=(rd.falsifier_model_override if rd is not None else None),
     )
 
 
 async def _execute_mcp_profile_tool(
-    anchor: Path,
-    connectors: Sequence[ConnectorPort],
-    runtime_deps: MeridianMcpDependencies | None,
+    ctx: _McpRuntimeCtx,
     profile_id: str,
     request: ProfileExecutionRequest,
 ) -> DomainProfileRunResult:
     try:
         profile = get_builtin_profile(profile_id)
-        deps = _build_mcp_profile_deps(anchor, connectors, runtime_deps)
+        toml_cfg = load_contained_connectors_toml(ctx.anchor, ctx.config_rel)
+        deps = _build_mcp_profile_deps(ctx, toml_cfg)
+        active_req = (
+            request.model_copy(update={"capacities_mode": toml_cfg.capacities.default_mode})
+            if request.capacities_mode is None
+            and "default_mode" in toml_cfg.capacities.model_fields_set
+            else request
+        )
         return await asyncio.wait_for(
-            execute_domain_profile(profile, request, deps=deps),
+            execute_domain_profile(profile, active_req, deps=deps),
             timeout=_MCP_HANDLER_TIMEOUT_SEC,
         )
     except ToolError:
@@ -419,16 +425,12 @@ async def _execute_mcp_vertical_ingest(
 
 def _register_meridian_core_tools(
     server: MCPServer[object],
-    anchor: Path,
-    active_connectors: Sequence[ConnectorPort],
-    admitted_specs: tuple[ConnectorCapabilitySpec, ...],
-    effective_rank: MutationPostureRank,
-    runtime_deps: MeridianMcpDependencies | None,
+    ctx: _McpRuntimeCtx,
 ) -> None:
     effective_posture = (
-        MutationPosture.READ_ONLY if effective_rank == 0 else MutationPosture.DRAFT_ONLY
+        MutationPosture.READ_ONLY if ctx.effective_rank == 0 else MutationPosture.DRAFT_ONLY
     )
-    connector_by_id = {c.connector_id: c for c in active_connectors}
+    connector_by_id = {c.connector_id: c for c in ctx.active_connectors}
 
     def _list_profiles() -> McpProfilesCatalogReport:
         return McpProfilesCatalogReport(profiles=list_builtin_profiles())
@@ -436,8 +438,8 @@ def _register_meridian_core_tools(
     def _list_capabilities() -> McpCapabilitiesReport:
         return McpCapabilitiesReport(
             session_ceiling=effective_posture,
-            effective_ceiling_rank=effective_rank,
-            admitted_capabilities=admitted_specs,
+            effective_ceiling_rank=ctx.effective_rank,
+            admitted_capabilities=ctx.admitted_specs,
         )
 
     async def _run_profile_tool(
@@ -447,20 +449,14 @@ def _register_meridian_core_tools(
         publish_capacities: bool = False,
         apply_capacities_write: bool = False,
     ) -> DomainProfileRunResult:
-        allow_apply = apply_capacities_write and effective_rank >= 1
+        allow_apply = apply_capacities_write and ctx.effective_rank >= 1
         req = ProfileExecutionRequest(
             query=query,
             dossier_id=dossier_id,
             publish_to_capacities=publish_capacities,
             apply_capacities_write=allow_apply,
         )
-        return await _execute_mcp_profile_tool(
-            anchor,
-            active_connectors,
-            runtime_deps,
-            profile_id,
-            req,
-        )
+        return await _execute_mcp_profile_tool(ctx, profile_id, req)
 
     async def _ingest_vertical_tool(
         connector_id: IdentifierStr,
@@ -502,6 +498,39 @@ def _register_meridian_core_tools(
     )
 
 
+def _resolve_mcp_connectors(
+    anchor: Path,
+    connectors: ConnectorSeq,
+    config_rel: ShortText | None,
+    bedrock_manifest_rel: ShortText | None,
+    runtime_deps: MeridianMcpDependencies | None,
+) -> tuple[ConnectorPort, ...]:
+    toml_cfg = load_contained_connectors_toml(anchor, config_rel)
+    effective_manifest = coalesce_bedrock_manifest_rel(
+        bedrock_manifest_rel,
+        toml_cfg.bedrock.manifest,
+    )
+    raw_store = runtime_deps.state_store if runtime_deps is not None else None
+    resolved_store = (
+        resolve_meridian_state_store(
+            anchor,
+            cli_manifest_rel=bedrock_manifest_rel,
+            toml_manifest_rel=toml_cfg.bedrock.manifest,
+            state_store_override=raw_store,
+        )
+        if effective_manifest is not None
+        else raw_store
+    )
+    if connectors:
+        return tuple(connectors)
+    return resolve_vertical_connectors(
+        anchor,
+        config_rel=config_rel,
+        state_store=resolved_store,
+        secret_provider=(runtime_deps.secret_provider if runtime_deps is not None else None),
+    )
+
+
 @jezz_callable
 def build_meridian_mcp_server(
     workspace_root: Path | None = None,
@@ -509,19 +538,17 @@ def build_meridian_mcp_server(
     connectors: ConnectorSeq = (),
     session_ceiling: MutationPosture = MutationPosture.DRAFT_ONLY,
     config_rel: ShortText | None = None,
+    bedrock_manifest_rel: ShortText | None = None,
     runtime_deps: MeridianMcpDependencies | None = None,
 ) -> GuardedMcpServer:
     """Build stdio MCP server wiring vertical connectors and truthful ToolAnnotations (INV-008)."""
     anchor = workspace_root.resolve() if workspace_root is not None else Path.cwd().resolve()
-    active_connectors: tuple[ConnectorPort, ...] = (
-        tuple(connectors)
-        if connectors
-        else resolve_vertical_connectors(
-            anchor,
-            config_rel=config_rel,
-            state_store=(runtime_deps.state_store if runtime_deps is not None else None),
-            secret_provider=(runtime_deps.secret_provider if runtime_deps is not None else None),
-        )
+    active_connectors = _resolve_mcp_connectors(
+        anchor,
+        connectors,
+        config_rel,
+        bedrock_manifest_rel,
+        runtime_deps,
     )
     effective_rank = _clamp_mcp_ceiling_rank(session_ceiling)
     server: MCPServer[object] = MCPServer(
@@ -532,14 +559,16 @@ def build_meridian_mcp_server(
         log_level="WARNING",
     )
     admitted_specs = _register_connector_tools(server, active_connectors, effective_rank)
-    _register_meridian_core_tools(
-        server,
-        anchor,
-        active_connectors,
-        admitted_specs,
-        effective_rank,
-        runtime_deps,
+    ctx = _McpRuntimeCtx(
+        anchor=anchor,
+        config_rel=config_rel,
+        bedrock_manifest_rel=bedrock_manifest_rel,
+        active_connectors=active_connectors,
+        admitted_specs=admitted_specs,
+        effective_rank=effective_rank,
+        runtime_deps=runtime_deps,
     )
+    _register_meridian_core_tools(server, ctx)
     return server
 
 
@@ -550,6 +579,7 @@ def run_meridian_mcp_stdio(
     connectors: ConnectorSeq = (),
     session_ceiling: MutationPosture = MutationPosture.DRAFT_ONLY,
     config_rel: ShortText | None = None,
+    bedrock_manifest_rel: ShortText | None = None,
     runtime_deps: MeridianMcpDependencies | None = None,
 ) -> None:
     """Run the Meridian stdio MCP server over stdin/stdout."""
@@ -558,6 +588,7 @@ def run_meridian_mcp_stdio(
         connectors=connectors,
         session_ceiling=session_ceiling,
         config_rel=config_rel,
+        bedrock_manifest_rel=bedrock_manifest_rel,
         runtime_deps=runtime_deps,
     )
     asyncio.run(server.run_stdio_async())

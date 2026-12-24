@@ -1,0 +1,12 @@
+{
+  "permit_id": "PRM-MERIDIAN-09-HARDENING-INV013-014",
+  "mandate_id": "MND-MERIDIAN-09-HARDENING-INV013-014",
+  "head_sha": "d60aebd9f46ba333c2142e3fa1a67a783b0872a6",
+  "red_attestation_digest": "sha256:7d07da7a80b400149719ef75e91654e002873d67fb9e0fc5d733b5b6a3f1bf31",
+  "green_test_digest": "sha256:8a241aa941ba685804632506a07b59609ac005345472e72a1f9224422596fc23",
+  "artifact_digest": "sha256:7fdaffe6fe12b4cffea86b8fa7075f6994b6b30444785b3a578fd58054ffbf79",
+  "dossier_relpath": ".jezz/dossiers/PRM-MERIDIAN-09-HARDENING-INV013-014.json",
+  "contract_obligations_checked": 4,
+  "sealed_at_iso": "2026-12-24T18:18:28Z",
+  "receipt_seal": "sha256:aa66116288dc285af1987cfeebe052b4dd9cef9dbcb98a3307dcc013b36d84c6"
+}

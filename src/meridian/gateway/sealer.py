@@ -62,20 +62,14 @@ def atomic_write_contained_text(
     content: SealedArtifactText,
 ) -> None:
     """Write ``content`` via sibling temp file + fsync + ``os.replace`` inside ``target`` anchor."""
-    parent_dir = target.resolved_path.parent
-    parent_dir.mkdir(parents=True, exist_ok=True)
-    tmp_name = f".{target.resolved_path.name}.{os.getpid()}.{uuid.uuid4().hex[:12]}.tmp"
-    tmp_cp = ContainedPath.from_parts(parent_dir, tmp_name)
-    try:
-        with tmp_cp.resolved_path.open("w", encoding="utf-8", newline="") as handle:
-            handle.write(content)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(tmp_cp.resolved_path, target.resolved_path)
-    except BaseException:
-        with contextlib.suppress(OSError):
-            tmp_cp.resolved_path.unlink(missing_ok=True)
-        raise
+    encoded = content.encode("utf-8")
+    if len(encoded) > _MAX_SEALED_ARTIFACT_BYTES:
+        msg = (
+            f"Refusing to write '{target.relative_posix}': UTF-8 byte length {len(encoded)} "
+            f"exceeds {_MAX_SEALED_ARTIFACT_BYTES}-byte limit (INV-014)."
+        )
+        raise ValueError(msg)
+    _atomic_write_contained_bytes(target, encoded)
 
 
 def _atomic_write_contained_bytes(target: ContainedPath, payload: bytes) -> None:

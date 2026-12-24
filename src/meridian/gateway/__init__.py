@@ -1,5 +1,17 @@
-"""Public portal for Meridian CLI, stdio MCP server, and transactional workspace sealer."""
+"""Public portal for Meridian CLI, stdio MCP server, bedrock runtime, and workspace sealer."""
 
+from meridian.gateway.bedrock_runtime import (
+    BedrockTomlSection,
+    CapacitiesCliOverrides,
+    CapacitiesTomlSection,
+    GuardedIndexPort,
+    GuardedLakePort,
+    MeridianBedrockPorts,
+    build_capacities_connector_config,
+    coalesce_bedrock_manifest_rel,
+    resolve_meridian_bedrock_ports,
+    resolve_meridian_state_store,
+)
 from meridian.gateway.cli import (
     BoundedCliTimeoutSec,
     CliArgvSeq,
@@ -12,12 +24,9 @@ from meridian.gateway.cli import (
 )
 from meridian.gateway.mcp_server import (
     DEFAULT_CONNECTORS_TOML_REL,
-    CapacitiesTomlSection,
     ConnectorSeq,
     FeedsTomlSection,
     GuardedConnector,
-    GuardedIndexPort,
-    GuardedLakePort,
     GuardedMcpServer,
     GuardedSearchPort,
     McpCapabilitiesReport,
@@ -43,7 +52,9 @@ from meridian.gateway.sealer import (
 
 __all__ = [
     "DEFAULT_CONNECTORS_TOML_REL",
+    "BedrockTomlSection",
     "BoundedCliTimeoutSec",
+    "CapacitiesCliOverrides",
     "CapacitiesTomlSection",
     "CliArgvSeq",
     "CliExitCode",
@@ -61,6 +72,7 @@ __all__ = [
     "McpCapabilitiesReport",
     "McpConnectorIngestReport",
     "McpProfilesCatalogReport",
+    "MeridianBedrockPorts",
     "MeridianCliDependencies",
     "MeridianConnectorsToml",
     "MeridianMcpDependencies",
@@ -68,9 +80,13 @@ __all__ = [
     "SealedArtifactText",
     "SealedTextWriterFn",
     "atomic_write_contained_text",
+    "build_capacities_connector_config",
     "build_meridian_mcp_server",
+    "coalesce_bedrock_manifest_rel",
     "load_contained_connectors_toml",
     "main",
+    "resolve_meridian_bedrock_ports",
+    "resolve_meridian_state_store",
     "resolve_vertical_connectors",
     "run_meridian_cli",
     "run_meridian_mcp_stdio",
