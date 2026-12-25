@@ -1,0 +1,12 @@
+{
+  "permit_id": "PRM-MERIDIAN-12-FEED-ISOLATION-INV019",
+  "mandate_id": "MND-MERIDIAN-12-FEED-ISOLATION-INV019",
+  "head_sha": "5be01a30d693e954226db13a014dade5dcb6b7f2",
+  "red_attestation_digest": "sha256:bd3d00dc7ee7b0fb800bdef7ad46eed6f0ebadecbbcf29e47b50202832bb9676",
+  "green_test_digest": "sha256:b17246119e1ce862933eed402a14d7786425ae2e115d73890a38b55d4ffe6a0f",
+  "artifact_digest": "sha256:cde1d97bef3fc77395c7dba39ecd6b8b87ff63958f29aed337bee56599d5c552",
+  "dossier_relpath": ".jezz/dossiers/PRM-MERIDIAN-12-FEED-ISOLATION-INV019.json",
+  "contract_obligations_checked": 10,
+  "sealed_at_iso": "2026-12-25T19:12:17Z",
+  "receipt_seal": "sha256:9c7ee2005596374b544365bc2af328e8def6c5e4c2bc4f6a37cd4fd3757921dc"
+}

@@ -1,4 +1,4 @@
-"""SSRF-guarded, XXE-blocking RSS 2.0, Atom 1.0, and JSONFeed 1.1 READ_ONLY connector (INV-004)."""
+"""SSRF-guarded, XXE-blocking RSS 2.0, Atom 1.0, and JSONFeed 1.1 connector (INV-004, INV-019)."""
 
 import asyncio
 import codecs
@@ -65,6 +65,7 @@ type GuardedStateStore = Annotated[OperationalStatePort, InstanceGuard(Operation
 type GuardedAsyncHttpClient = Annotated[httpx.AsyncClient, InstanceGuard(httpx.AsyncClient)]
 type BoundedFeedResponseBytes = Annotated[int, Field(ge=1_024, le=524_288)]
 type BoundedFeedPayloadBytes = Annotated[bytes, Field(max_length=524_288)]
+type _QuarantinableFeedError = httpx.HTTPError | TimeoutError | BudgetExceededError | ValueError
 
 _JSON_VALUE_ADAPTER: Final[TypeAdapter[FeedJsonValue]] = TypeAdapter(FeedJsonValue)
 _FEED_WATERMARK_NAMESPACE: Final[str] = "meridian_vertical_feed_watermarks"
@@ -81,6 +82,10 @@ _XML_DTD_OR_ENTITY_RE: Final[re.Pattern[str]] = re.compile(
     r"<!\s*(?:doctype|entity)\b",
     flags=re.IGNORECASE,
 )
+
+
+class _FeedSecurityAirlockError(ValueError):
+    """Fail-closed security airlock rejection for SSRF or XML DOCTYPE/ENTITY XXE (INV-004)."""
 
 
 class FeedFormatKind(StrEnum):
@@ -128,6 +133,33 @@ class NormalizedFeedItem(BaseModel):
     published_at: UtcIsoTimestampStr
 
 
+class FeedPollFailure(BaseModel):
+    """Per-feed upstream transport, HTTP status, byte-cap, or parse fault (INV-019)."""
+
+    model_config = STRICT_FROZEN_CONFIG
+
+    feed_url: SanitizedUrlStr
+    error_kind: IdentifierStr
+    detail: ShortText
+
+
+class FeedIngestBatchReport(BaseModel):
+    """Plane A multi-feed ingestion report pairing Alloy envelopes with quarantined feed faults."""
+
+    model_config = STRICT_FROZEN_CONFIG
+
+    envelopes: Annotated[
+        tuple[ValidatedCoreEnvelope, ...],
+        WIRE_TUPLE_VALIDATOR,
+        Field(max_length=500),
+    ] = ()
+    failed_feeds: Annotated[
+        tuple[FeedPollFailure, ...],
+        WIRE_TUPLE_VALIDATOR,
+        Field(max_length=64),
+    ] = ()
+
+
 class FeedLookupResult(BaseModel):
     """JSON-clean Plane B response model for ``feeds_fetch_items`` and ``feeds_search_items``."""
 
@@ -138,6 +170,11 @@ class FeedLookupResult(BaseModel):
         tuple[NormalizedFeedItem, ...],
         WIRE_TUPLE_VALIDATOR,
         Field(max_length=200),
+    ] = ()
+    failed_feeds: Annotated[
+        tuple[FeedPollFailure, ...],
+        WIRE_TUPLE_VALIDATOR,
+        Field(max_length=64),
     ] = ()
 
 
@@ -228,14 +265,14 @@ def _is_public_global_ip(addr: ipaddress.IPv4Address | ipaddress.IPv6Address) ->
 def _validate_host_or_ip_literal(raw_host: str, raw_url: str) -> tuple[str, bool]:
     if "%" in raw_host:
         msg = f"Refusing zone-scoped host in feed URL '{raw_url}' (INV-004)."
-        raise ValueError(msg)
+        raise _FeedSecurityAirlockError(msg)
     norm_host = raw_host.rstrip(".").lower()
     if not norm_host or any(ord(ch) <= 32 or ord(ch) == 127 for ch in norm_host):
         msg = f"Refusing empty or control-character host in feed URL '{raw_url}'."
-        raise ValueError(msg)
+        raise _FeedSecurityAirlockError(msg)
     if norm_host == "localhost" or norm_host.endswith(_FORBIDDEN_HOST_SUFFIXES):
         msg = f"Refusing non-public hostname '{norm_host}' in feed URL '{raw_url}' (INV-004)."
-        raise ValueError(msg)
+        raise _FeedSecurityAirlockError(msg)
     try:
         addr = ipaddress.ip_address(norm_host)
     except ValueError:
@@ -247,11 +284,11 @@ def _validate_host_or_ip_literal(raw_host: str, raw_url: str) -> tuple[str, bool
         )
         if bad_label:
             msg = f"Refusing obfuscated numeric/hex host '{norm_host}' in '{raw_url}'."
-            raise ValueError(msg) from None
+            raise _FeedSecurityAirlockError(msg) from None
         return norm_host, False
     if not _is_public_global_ip(addr):
         msg = f"Refusing non-global IP literal '{addr}' in feed URL '{raw_url}' (INV-004)."
-        raise ValueError(msg)
+        raise _FeedSecurityAirlockError(msg)
     return norm_host, True
 
 
@@ -272,11 +309,11 @@ async def _verify_dns_global_ips(
     except OSError as exc:
         if require_resolvable_dns:
             msg = f"DNS resolution failed for feed host '{norm_host}': {exc}"
-            raise ValueError(msg) from exc
+            raise _FeedSecurityAirlockError(msg) from exc
         return
     if not infos:
         msg = f"DNS resolution returned zero addresses for feed host '{norm_host}'."
-        raise ValueError(msg)
+        raise _FeedSecurityAirlockError(msg)
     for _fam, _stype, _proto, _canon, sockaddr in infos:
         raw_ip = str(sockaddr[0]).split("%", maxsplit=1)[0]
         resolved_addr = ipaddress.ip_address(raw_ip)
@@ -285,7 +322,7 @@ async def _verify_dns_global_ips(
                 f"Refusing feed URL '{raw_url}': host '{norm_host}' resolved to non-global IP "
                 f"'{resolved_addr}' (INV-004)."
             )
-            raise ValueError(msg)
+            raise _FeedSecurityAirlockError(msg)
 
 
 @jezz_callable
@@ -295,11 +332,14 @@ async def validate_public_feed_url(
     require_resolvable_dns: bool = True,
 ) -> SanitizedUrlStr:
     """Sanitize ``raw_url`` and verify global public IP resolution (INV-004)."""
-    sanitized = sanitize_captured_url(raw_url)
+    try:
+        sanitized = sanitize_captured_url(raw_url)
+    except ValueError as exc:
+        raise _FeedSecurityAirlockError(str(exc)) from exc
     parsed = httpx.URL(sanitized)
     if parsed.scheme not in {"http", "https"} or not parsed.host:
         msg = f"Feed URL requires absolute http/https scheme and host, got '{raw_url}'."
-        raise ValueError(msg)
+        raise _FeedSecurityAirlockError(msg)
     norm_host, is_ip = _validate_host_or_ip_literal(parsed.host, sanitized)
     if not is_ip:
         port = parsed.port or (443 if parsed.scheme == "https" else 80)
@@ -317,13 +357,13 @@ def assert_xml_free_of_doctype_and_entities(raw_xml: SourceCodeText) -> None:
     """Reject XML containing case-insensitive ``<!DOCTYPE`` or ``<!ENTITY`` declarations."""
     if "\x00" in raw_xml:
         msg = "Feed XML payload contains embedded NUL bytes (INV-004)."
-        raise ValueError(msg)
+        raise _FeedSecurityAirlockError(msg)
     if _XML_DTD_OR_ENTITY_RE.search(raw_xml) is not None:
         msg = (
             "Feed XML payload rejected: <!DOCTYPE and <!ENTITY declarations are prohibited "
             "to block XXE and billion-laughs expansion (INV-004)."
         )
-        raise ValueError(msg)
+        raise _FeedSecurityAirlockError(msg)
 
 
 def _format_utc_iso(dt: datetime) -> UtcIsoTimestampStr:
@@ -802,6 +842,82 @@ def _build_feed_capability_specs(connector_id: str) -> tuple[ConnectorCapability
     return specs
 
 
+def _resolve_feed_error_kind(exc: _QuarantinableFeedError) -> IdentifierStr:
+    if isinstance(exc, httpx.HTTPStatusError):
+        return f"http_{exc.response.status_code}"
+    if isinstance(exc, httpx.TimeoutException | TimeoutError):
+        return "timeout_error"
+    if isinstance(exc, httpx.HTTPError):
+        return "transport_error"
+    if isinstance(exc, BudgetExceededError):
+        return "response_size_exceeded"
+    return "feed_parse_error"
+
+
+def _classify_feed_poll_failure(
+    feed_url: SanitizedUrlStr,
+    exc: _QuarantinableFeedError,
+) -> FeedPollFailure:
+    compact = " ".join(str(exc).split())
+    detail = (compact or type(exc).__name__)[:1024]
+    return FeedPollFailure(
+        feed_url=feed_url,
+        error_kind=_resolve_feed_error_kind(exc),
+        detail=detail,
+    )
+
+
+def _raise_if_all_feeds_failed(
+    healthy_feeds: int,
+    failed_feeds: Sequence[FeedPollFailure],
+) -> None:
+    if healthy_feeds > 0 or not failed_feeds:
+        return
+    summary = "; ".join(
+        f"{item.feed_url} ({item.error_kind}: {item.detail[:160]})" for item in failed_feeds
+    )
+    msg = (
+        f"All {len(failed_feeds)} configured syndication feeds failed during multi-feed poll: "
+        f"{summary[:800]} (INV-019)."
+    )
+    raise ValueError(msg)
+
+
+async def _fetch_single_plane_b_target(
+    ctx: _FeedRuntimeCtx,
+    target: SanitizedUrlStr,
+    rem: int,
+) -> tuple[NormalizedFeedItem, ...]:
+    status, body, ct, _etag = await _dispatch_feed_fetch(ctx, target, etag="")
+    if status == 304 or not body:
+        return ()
+    parsed = parse_feed_payload(
+        body,
+        feed_url=target,
+        content_type=ct,
+        default_timestamp=ctx.config.default_ingest_timestamp,
+        item_limit=rem,
+    )
+    return parsed[:rem]
+
+
+async def _poll_plane_b_target(
+    ctx: _FeedRuntimeCtx,
+    target: SanitizedUrlStr,
+    rem: int,
+    *,
+    isolate_faults: bool,
+) -> tuple[NormalizedFeedItem, ...] | FeedPollFailure:
+    try:
+        return await _fetch_single_plane_b_target(ctx, target, rem)
+    except _FeedSecurityAirlockError:
+        raise
+    except (httpx.HTTPError, TimeoutError, BudgetExceededError, ValueError) as exc:
+        if not isolate_faults:
+            raise
+        return _classify_feed_poll_failure(target, exc)
+
+
 async def _fetch_plane_b_items(
     ctx: _FeedRuntimeCtx,
     feed_url: str | None,
@@ -809,34 +925,38 @@ async def _fetch_plane_b_items(
 ) -> FeedLookupResult:
     clamped = clamp_feed_item_limit(limit)
     targets = (sanitize_captured_url(feed_url),) if feed_url is not None else ctx.config.feed_urls
+    isolate_faults = len(targets) > 1
     collected: list[NormalizedFeedItem] = []
+    failed: list[FeedPollFailure] = []
+    healthy_feeds = 0
     for target in targets:
         rem = clamped - len(collected)
         if rem <= 0:
             break
-        status, body, ct, _etag = await _dispatch_feed_fetch(ctx, target, etag="")
-        if status == 304 or not body:
+        outcome = await _poll_plane_b_target(ctx, target, rem, isolate_faults=isolate_faults)
+        if isinstance(outcome, FeedPollFailure):
+            failed.append(outcome)
             continue
-        parsed = parse_feed_payload(
-            body,
-            feed_url=target,
-            content_type=ct,
-            default_timestamp=ctx.config.default_ingest_timestamp,
-            item_limit=rem,
-        )
-        collected.extend(parsed[:rem])
-    return FeedLookupResult(count=len(collected), items=tuple(collected))
+        healthy_feeds += 1
+        collected.extend(outcome)
+    if isolate_faults:
+        _raise_if_all_feeds_failed(healthy_feeds, failed)
+    return FeedLookupResult(
+        count=len(collected),
+        items=tuple(collected),
+        failed_feeds=tuple(failed),
+    )
 
 
-async def _ingest_single_feed_url(
+async def _fetch_and_parse_feed_for_ingest(
     ctx: _FeedRuntimeCtx,
     feed_url: SanitizedUrlStr,
+    etag: str,
     remaining_limit: int,
-) -> list[ValidatedCoreEnvelope]:
-    wm = _load_feed_watermark(ctx.state_store, feed_url)
-    status, body, ct, resp_etag = await _dispatch_feed_fetch(ctx, feed_url, etag=wm.etag)
+) -> tuple[str, tuple[NormalizedFeedItem, ...]] | None:
+    status, body, ct, resp_etag = await _dispatch_feed_fetch(ctx, feed_url, etag=etag)
     if status == 304 or not body:
-        return []
+        return None
     per_feed_cap = clamp_feed_item_limit(min(remaining_limit, ctx.config.item_limit_per_feed))
     items = parse_feed_payload(
         body,
@@ -845,6 +965,35 @@ async def _ingest_single_feed_url(
         default_timestamp=ctx.config.default_ingest_timestamp,
         item_limit=per_feed_cap,
     )
+    return resp_etag, items
+
+
+async def _poll_ingest_target(
+    ctx: _FeedRuntimeCtx,
+    feed_url: SanitizedUrlStr,
+    etag: str,
+    rem: int,
+    *,
+    isolate_faults: bool,
+) -> tuple[str, tuple[NormalizedFeedItem, ...]] | FeedPollFailure | None:
+    try:
+        return await _fetch_and_parse_feed_for_ingest(ctx, feed_url, etag, rem)
+    except _FeedSecurityAirlockError:
+        raise
+    except (httpx.HTTPError, TimeoutError, BudgetExceededError, ValueError) as exc:
+        if not isolate_faults:
+            raise
+        return _classify_feed_poll_failure(feed_url, exc)
+
+
+def _commit_ingested_feed_items(
+    ctx: _FeedRuntimeCtx,
+    feed_url: SanitizedUrlStr,
+    wm: _PersistedFeedWatermark,
+    fetched: tuple[str, tuple[NormalizedFeedItem, ...]],
+    remaining_limit: int,
+) -> list[ValidatedCoreEnvelope]:
+    resp_etag, items = fetched
     seen = set(wm.seen_guids)
     newly_seen: list[str] = []
     envelopes: list[ValidatedCoreEnvelope] = []
@@ -861,6 +1010,41 @@ async def _ingest_single_feed_url(
     if resp_etag or newly_seen:
         _save_feed_watermark_cas(ctx.state_store, feed_url, resp_etag, newly_seen)
     return envelopes
+
+
+async def _ingest_feeds_batch(
+    ctx: _FeedRuntimeCtx,
+    limit: BoundedIngestBatchLimit,
+) -> FeedIngestBatchReport:
+    targets = ctx.config.feed_urls
+    isolate_faults = len(targets) > 1
+    envelopes: list[ValidatedCoreEnvelope] = []
+    failed: list[FeedPollFailure] = []
+    healthy_feeds = 0
+    for feed_url in targets:
+        rem = limit - len(envelopes)
+        if rem <= 0:
+            break
+        wm = _load_feed_watermark(ctx.state_store, feed_url)
+        outcome = await _poll_ingest_target(
+            ctx,
+            feed_url,
+            wm.etag,
+            rem,
+            isolate_faults=isolate_faults,
+        )
+        if isinstance(outcome, FeedPollFailure):
+            failed.append(outcome)
+            continue
+        healthy_feeds += 1
+        if outcome is not None:
+            envelopes.extend(_commit_ingested_feed_items(ctx, feed_url, wm, outcome, rem))
+    if isolate_faults:
+        _raise_if_all_feeds_failed(healthy_feeds, failed)
+    return FeedIngestBatchReport(
+        envelopes=tuple(envelopes),
+        failed_feeds=tuple(failed),
+    )
 
 
 class FeedVerticalConnector:
@@ -907,7 +1091,10 @@ class FeedVerticalConnector:
             limit: BoundedFeedItemLimit = 25,
         ) -> FeedLookupResult:
             clamped = clamp_feed_item_limit(limit)
-            fetched = await _fetch_plane_b_items(ctx, None, ctx.config.item_limit_per_feed)
+            fetch_cap = clamp_feed_item_limit(
+                max(clamped, ctx.config.item_limit_per_feed * len(ctx.config.feed_urls))
+            )
+            fetched = await _fetch_plane_b_items(ctx, None, fetch_cap)
             needle = query.strip().lower()
             matched = [
                 it
@@ -916,12 +1103,25 @@ class FeedVerticalConnector:
                 or needle in it.summary.lower()
                 or needle in it.item_url.lower()
             ][:clamped]
-            return FeedLookupResult(count=len(matched), items=tuple(matched))
+            return FeedLookupResult(
+                count=len(matched),
+                items=tuple(matched),
+                failed_feeds=fetched.failed_feeds,
+            )
 
         return (
             BoundConnectorCapability(spec=specs["feeds_fetch_items"], handler=feeds_fetch_items),
             BoundConnectorCapability(spec=specs["feeds_search_items"], handler=feeds_search_items),
         )
+
+    @jezz_callable
+    async def ingest_with_quarantine(
+        self,
+        *,
+        limit: BoundedIngestBatchLimit = 50,
+    ) -> FeedIngestBatchReport:
+        """Poll configured feeds isolating per-feed upstream faults when multi-feed (INV-019)."""
+        return await _ingest_feeds_batch(self._ctx, limit)
 
     @jezz_callable
     async def ingest_batch(
@@ -930,10 +1130,5 @@ class FeedVerticalConnector:
         limit: BoundedIngestBatchLimit = 50,
     ) -> tuple[ValidatedCoreEnvelope, ...]:
         """Poll configured feeds with ETag/GUID watermarks into Alloy ValidatedCoreEnvelopes."""
-        envelopes: list[ValidatedCoreEnvelope] = []
-        for feed_url in self._ctx.config.feed_urls:
-            rem = limit - len(envelopes)
-            if rem <= 0:
-                break
-            envelopes.extend(await _ingest_single_feed_url(self._ctx, feed_url, rem))
-        return tuple(envelopes)
+        report = await self.ingest_with_quarantine(limit=limit)
+        return report.envelopes

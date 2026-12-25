@@ -5,6 +5,7 @@ import codecs
 import inspect
 import socket
 import sys
+import tempfile
 from collections.abc import Callable
 from pathlib import Path
 
@@ -38,7 +39,9 @@ from meridian.connectors import (
     FeedConnectorConfig,
     FeedEntryCoreRecord,
     FeedFormatKind,
+    FeedIngestBatchReport,
     FeedLookupResult,
+    FeedPollFailure,
     FeedVerticalConnector,
     PocketCastsConnectorConfig,
     PocketCastsEpisodeFilter,
@@ -854,3 +857,315 @@ async def test_inv013_pocketcasts_quarantine_overflow_and_endpoint_path_guards(
             seen_paths,
             monkeypatch,
         )
+
+
+_XXE_DOCTYPE_XML: bytes = (
+    b'<?xml version="1.0"?><!DOCTYPE rss [<!ENTITY xxe "boom">]><rss><channel/></rss>'
+)
+_XXE_ENTITY_XML: bytes = b'<?xml version="1.0"?><!ENTITY solo "boom"><rss><channel/></rss>'
+
+
+def _feed_wm_key(feed_url: str) -> str:
+    return f"feed_{compute_sha256_hex(feed_url.encode('utf-8'))[:24]}"
+
+
+def _dispatch_inv019_fault_route(path: str) -> httpx.Response:
+    if path == "/dead-503.xml":
+        return httpx.Response(503)
+    if path == "/timeout-err.xml":
+        raise httpx.ReadTimeout("simulated upstream read timeout")
+    if path == "/transport-err.xml":
+        raise httpx.ConnectError("simulated upstream connection refused")
+    if path == "/malformed.xml":
+        return httpx.Response(
+            200,
+            content=b"<rss><channel><unclosed>",
+            headers={"Content-Type": "application/rss+xml"},
+        )
+    if path == "/malformed.json":
+        return httpx.Response(
+            200,
+            content=b"{broken-json-feed",
+            headers={"Content-Type": "application/feed+json"},
+        )
+    if path == "/xxe-doctype.xml":
+        return httpx.Response(
+            200,
+            content=_XXE_DOCTYPE_XML,
+            headers={"Content-Type": "application/rss+xml"},
+        )
+    if path == "/xxe-entity.xml":
+        return httpx.Response(
+            200,
+            content=_XXE_ENTITY_XML,
+            headers={"Content-Type": "application/rss+xml"},
+        )
+    special = _dispatch_feed_special_routes(path)
+    return special if special is not None else httpx.Response(404)
+
+
+def _build_inv019_feed_transport(route_state: dict[str, str]) -> httpx.MockTransport:
+    def _handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path == "/rss.xml":
+            if route_state.get("rss_mode") == "503":
+                return httpx.Response(503)
+            if request.headers.get("If-None-Match") == '"etag-rss-v1"':
+                return httpx.Response(304)
+            return httpx.Response(
+                200,
+                content=_RSS_SAMPLE_XML,
+                headers={"Content-Type": "application/rss+xml", "ETag": '"etag-rss-v1"'},
+            )
+        if path == "/atom.xml":
+            return httpx.Response(
+                200,
+                content=_ATOM_SAMPLE_XML,
+                headers={"Content-Type": "application/atom+xml"},
+            )
+        return _dispatch_inv019_fault_route(path)
+
+    return httpx.MockTransport(_handler)
+
+
+async def _assert_inv019_partial_failure_and_watermarks(
+    feed_http: httpx.AsyncClient,
+    state_store: OperationalStatePort,
+    route_state: dict[str, str],
+) -> None:
+    dead_url = "https://feeds.example.com/dead-404.xml"
+    rss_url = "https://feeds.example.com/rss.xml"
+    atom_url = "https://feeds.example.com/atom.xml"
+    conn = FeedVerticalConnector(
+        FeedConnectorConfig.from_unclamped(feed_urls=(dead_url, rss_url, atom_url)),
+        state_store=state_store,
+        http_client=feed_http,
+    )
+    report = await conn.ingest_with_quarantine(limit=25)
+    assert isinstance(report, FeedIngestBatchReport)
+    assert len(report.envelopes) == 2
+    assert len(report.failed_feeds) == 1
+    assert isinstance(report.failed_feeds[0], FeedPollFailure)
+    assert report.failed_feeds[0].feed_url == dead_url
+    assert "404" in report.failed_feeds[0].error_kind or "404" in report.failed_feeds[0].detail
+
+    ns = "meridian_vertical_feed_watermarks"
+    assert state_store.get_state(ns, _feed_wm_key(dead_url)) is None
+    rss_wm = state_store.get_state(ns, _feed_wm_key(rss_url))
+    atom_wm = state_store.get_state(ns, _feed_wm_key(atom_url))
+    assert rss_wm is not None and rss_wm.version == 1
+    assert atom_wm is not None and atom_wm.version == 1
+
+    assert await conn.ingest_batch(limit=25) == ()
+    route_state["rss_mode"] = "503"
+    transient_rep = await conn.ingest_with_quarantine(limit=25)
+    assert len(transient_rep.failed_feeds) == 2
+    rss_after_fault = state_store.get_state(ns, _feed_wm_key(rss_url))
+    assert rss_after_fault is not None and rss_after_fault.version == 1
+    assert rss_after_fault.payload_bytes == rss_wm.payload_bytes
+    route_state["rss_mode"] = "ok"
+
+
+async def _assert_inv019_plane_b_and_fault_varieties(
+    feed_http: httpx.AsyncClient,
+    state_store: OperationalStatePort,
+) -> None:
+    conn = FeedVerticalConnector(
+        FeedConnectorConfig.from_unclamped(
+            feed_urls=(
+                "https://feeds.example.com/dead-404.xml",
+                "https://feeds.example.com/timeout-err.xml",
+                "https://feeds.example.com/transport-err.xml",
+                "https://feeds.example.com/oversized.xml",
+                "https://feeds.example.com/malformed.xml",
+                "https://feeds.example.com/malformed.json",
+                "https://feeds.example.com/atom.xml",
+            )
+        ),
+        state_store=state_store,
+        http_client=feed_http,
+    )
+    rep = await conn.ingest_with_quarantine(limit=25)
+    assert len(rep.envelopes) == 1
+    assert len(rep.failed_feeds) == 6
+    assert {f.error_kind for f in rep.failed_feeds} == {
+        "http_404",
+        "timeout_error",
+        "transport_error",
+        "response_size_exceeded",
+        "feed_parse_error",
+    }
+
+    bound = {b.spec.name: b.handler for b in conn.bind_capabilities()}
+    fetched = await _invoke_async_bound(bound["feeds_fetch_items"], FeedLookupResult, limit=10)
+    assert fetched.count == 1
+    assert len(fetched.failed_feeds) == 6
+    searched = await _invoke_async_bound(
+        bound["feeds_search_items"],
+        FeedLookupResult,
+        query="ring buffers",
+        limit=10,
+    )
+    assert searched.count == 1
+    assert len(searched.failed_feeds) == 6
+
+    with pytest.raises(httpx.HTTPStatusError):
+        await _invoke_async_bound(
+            bound["feeds_fetch_items"],
+            FeedLookupResult,
+            feed_url="https://feeds.example.com/dead-404.xml",
+            limit=5,
+        )
+
+
+async def _assert_inv019_fail_closed_and_security_airlocks(
+    feed_http: httpx.AsyncClient,
+    state_store: OperationalStatePort,
+) -> None:
+    dead_conn = FeedVerticalConnector(
+        FeedConnectorConfig.from_unclamped(
+            feed_urls=(
+                "https://feeds.example.com/dead-404.xml",
+                "https://feeds.example.com/dead-503.xml",
+            )
+        ),
+        state_store=state_store,
+        http_client=feed_http,
+    )
+    dead_bound = {b.spec.name: b.handler for b in dead_conn.bind_capabilities()}
+    with pytest.raises(ValueError, match=r"dead-404\.xml.*dead-503\.xml"):
+        await dead_conn.ingest_batch(limit=10)
+    with pytest.raises(ValueError, match=r"dead-404\.xml.*dead-503\.xml"):
+        await _invoke_async_bound(dead_bound["feeds_fetch_items"], FeedLookupResult, limit=10)
+    with pytest.raises(ValueError, match=r"dead-404\.xml.*dead-503\.xml"):
+        await _invoke_async_bound(
+            dead_bound["feeds_search_items"],
+            FeedLookupResult,
+            query="kernel",
+            limit=10,
+        )
+
+    single_dead = FeedVerticalConnector(
+        FeedConnectorConfig.from_unclamped(feed_urls=("https://feeds.example.com/dead-404.xml",)),
+        state_store=state_store,
+        http_client=feed_http,
+    )
+    with pytest.raises(httpx.HTTPStatusError):
+        await single_dead.ingest_with_quarantine(limit=5)
+
+    for airlock_url, pattern in (
+        ("http://127.0.0.1/feed.xml", r"non-global|Refusing"),
+        ("https://feeds.example.com/redirect-to-loopback", r"non-global|Refusing"),
+        ("https://feeds.example.com/xxe-doctype.xml", r"DOCTYPE"),
+        ("https://feeds.example.com/xxe-entity.xml", r"ENTITY"),
+    ):
+        airlock_conn = FeedVerticalConnector(
+            FeedConnectorConfig.from_unclamped(
+                feed_urls=(airlock_url, "https://feeds.example.com/atom.xml")
+            ),
+            state_store=state_store,
+            http_client=feed_http,
+        )
+        airlock_bound = {b.spec.name: b.handler for b in airlock_conn.bind_capabilities()}
+        with pytest.raises(ValueError, match=pattern):
+            await airlock_conn.ingest_with_quarantine(limit=10)
+        with pytest.raises(ValueError, match=pattern):
+            await _invoke_async_bound(
+                airlock_bound["feeds_fetch_items"],
+                FeedLookupResult,
+                limit=10,
+            )
+
+
+async def test_inv019_multi_feed_fault_isolation_watermarks_and_security_airlocks(
+    tmp_path: Path,
+) -> None:
+    """Multi-feed polls quarantine per-feed faults while preserving CAS watermarks & airlocks."""
+    wm_store = LocalSqliteStateStore(ContainedPath.from_parts(tmp_path, "inv019_wm.db"))
+    variety_store = LocalSqliteStateStore(ContainedPath.from_parts(tmp_path, "inv019_var.db"))
+    route_state: dict[str, str] = {"rss_mode": "ok"}
+    async with httpx.AsyncClient(transport=_build_inv019_feed_transport(route_state)) as feed_http:
+        await _assert_inv019_partial_failure_and_watermarks(feed_http, wm_store, route_state)
+        await _assert_inv019_plane_b_and_fault_varieties(feed_http, variety_store)
+        await _assert_inv019_fail_closed_and_security_airlocks(feed_http, variety_store)
+
+
+_INV019_HYPOTHESIS_FEED_URLS: tuple[tuple[str, str], ...] = (
+    ("https://feeds.example.com/rss.xml", "healthy"),
+    ("https://feeds.example.com/atom.xml", "healthy"),
+    ("https://feeds.example.com/dead-404.xml", "fault"),
+    ("https://feeds.example.com/dead-503.xml", "fault"),
+    ("https://feeds.example.com/transport-err.xml", "fault"),
+    ("https://feeds.example.com/oversized.xml", "fault"),
+    ("https://feeds.example.com/malformed.xml", "fault"),
+    ("http://127.0.0.1/feed.xml", "airlock"),
+    ("https://feeds.example.com/redirect-to-loopback", "airlock"),
+    ("https://feeds.example.com/xxe-doctype.xml", "airlock"),
+)
+
+
+async def _run_inv019_property_trial(
+    entries: tuple[tuple[str, str], ...],
+    db_dir: Path,
+) -> tuple[int, int]:
+    urls = tuple(u for u, _kind in entries)
+    kinds = tuple(k for _u, k in entries)
+    store = LocalSqliteStateStore(ContainedPath.from_parts(db_dir, "prop_inv019.db"))
+    async with httpx.AsyncClient(transport=_build_inv019_feed_transport({})) as feed_http:
+        conn = FeedVerticalConnector(
+            FeedConnectorConfig.from_unclamped(feed_urls=urls),
+            state_store=store,
+            http_client=feed_http,
+        )
+        bound = {b.spec.name: b.handler for b in conn.bind_capabilities()}
+        if "airlock" in kinds:
+            with pytest.raises(ValueError):
+                await conn.ingest_with_quarantine(limit=25)
+            with pytest.raises(ValueError):
+                await _invoke_async_bound(bound["feeds_fetch_items"], FeedLookupResult, limit=25)
+            return (-1, -1)
+        if len(entries) == 1 and kinds[0] == "fault":
+            with pytest.raises((httpx.HTTPError, BudgetExceededError, ValueError)):
+                await conn.ingest_with_quarantine(limit=25)
+            return (-1, -1)
+        healthy_urls = [u for u, k in entries if k == "healthy"]
+        fault_urls = [u for u, k in entries if k == "fault"]
+        if not healthy_urls:
+            with pytest.raises(ValueError):
+                await conn.ingest_with_quarantine(limit=25)
+            with pytest.raises(ValueError):
+                await _invoke_async_bound(bound["feeds_fetch_items"], FeedLookupResult, limit=25)
+            return (-1, -1)
+        rep = await conn.ingest_with_quarantine(limit=25)
+        assert [f.feed_url for f in rep.failed_feeds] == fault_urls
+        fetched = await _invoke_async_bound(bound["feeds_fetch_items"], FeedLookupResult, limit=25)
+        assert fetched.count == len(healthy_urls)
+        assert [f.feed_url for f in fetched.failed_feeds] == fault_urls
+        for f_url in fault_urls:
+            assert store.get_state("meridian_vertical_feed_watermarks", _feed_wm_key(f_url)) is None
+        return (len(rep.envelopes), len(rep.failed_feeds))
+
+
+@given(
+    entries=st.lists(
+        st.sampled_from(_INV019_HYPOTHESIS_FEED_URLS),
+        min_size=1,
+        max_size=4,
+        unique_by=lambda pair: pair[0],
+    ).map(tuple),
+)
+def test_hypothesis_inv019_multi_feed_quarantine_vs_fail_closed_airlocks(
+    entries: tuple[tuple[str, str], ...],
+) -> None:
+    """Property: multi-feed polls isolate non-airlock faults iff >=1 feed is healthy & multi-URL."""
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        env_count, fail_count = asyncio.run(
+            _run_inv019_property_trial(entries, Path(tmp_dir).resolve())
+        )
+    has_airlock = any(kind == "airlock" for _url, kind in entries)
+    healthy_total = sum(1 for _url, kind in entries if kind == "healthy")
+    fault_total = sum(1 for _url, kind in entries if kind == "fault")
+    if has_airlock or healthy_total == 0:
+        assert (env_count, fail_count) == (-1, -1)
+    else:
+        assert (env_count, fail_count) == (healthy_total, fault_total)

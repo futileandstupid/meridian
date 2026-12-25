@@ -189,6 +189,26 @@
         "test_inv018_runner_forwards_agent_timeout_and_aligns_outer_deadline",
         "test_inv017_inv018_four_tier_model_overrides_and_gateway_deadlines"
       ]
+    },
+    {
+      "mandate_id": "MND-MERIDIAN-12-FEED-ISOLATION-INV019",
+      "title": "Slice 8 — Multi-Feed Upstream Fault Isolation, Healthy-Only CAS Watermarks, and Fail-Closed Security Airlocks",
+      "artifact_digest": "cde1d97bef3fc77395c7dba39ecd6b8b87ff63958f29aed337bee56599d5c552",
+      "invariants": [
+        "INV-019 (meridian.connectors.feeds.FeedIngestBatchReport): During multi-feed polling (len(targets) > 1 in _fetch_plane_b_items, feeds_search_items, and FeedVerticalConnector.ingest_with_quarantine), per-feed upstream transport errors, HTTP 4xx/5xx errors, 512 KiB streaming cap overflows, and non-XXE XML/JSON syntax errors are recorded in failed_feeds while healthy feeds continue polling and advance CAS watermarks, whereas all-feeds-dead batches, single-target requests (len(targets) == 1), and INV-004 SSRF or XML DOCTYPE/ENTITY XXE violations fail closed immediately."
+      ],
+      "contract_symbols": [
+        "meridian.connectors.feeds.FeedPollFailure",
+        "meridian.connectors.feeds.FeedIngestBatchReport",
+        "meridian.connectors.feeds.FeedLookupResult",
+        "meridian.connectors.feeds.FeedVerticalConnector",
+        "meridian.gateway.mcp_server.McpConnectorIngestReport",
+        "meridian.gateway.mcp_server.build_meridian_mcp_server",
+        "meridian.gateway.cli.run_meridian_cli",
+        "test_inv019_multi_feed_fault_isolation_watermarks_and_security_airlocks",
+        "test_hypothesis_inv019_multi_feed_quarantine_vs_fail_closed_airlocks",
+        "test_inv019_cli_and_mcp_vertical_ingest_failed_feeds_and_version"
+      ]
     }
   ],
   "architectural_notes": [],

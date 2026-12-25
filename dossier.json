@@ -73,6 +73,11 @@
         "invariant_id": "INV-018",
         "statement": "DomainResearchProfile carries agent_timeout_sec (BoundedAgentTurnTimeoutSec = 120) while keeping HTTP timeout_sec clamped to [1, 30]s, and execute_domain_profile forwards agent_timeout_sec into ResearchRunConfig while aligning outer deadlines with 600.0s CLI and stdio MCP ceilings.",
         "verification_symbol": "meridian.profiles.runner.compute_profile_wall_timeout_sec"
+      },
+      {
+        "invariant_id": "INV-019",
+        "statement": "During multi-feed polling (len(targets) > 1 in _fetch_plane_b_items, feeds_search_items, and FeedVerticalConnector.ingest_with_quarantine), per-feed upstream transport errors, HTTP 4xx/5xx errors, 512 KiB streaming cap overflows, and non-XXE XML/JSON syntax errors are recorded in failed_feeds while healthy feeds continue polling and advance CAS watermarks, whereas all-feeds-dead batches, single-target requests (len(targets) == 1), and INV-004 SSRF or XML DOCTYPE/ENTITY XXE violations fail closed immediately.",
+        "verification_symbol": "meridian.connectors.feeds.FeedIngestBatchReport"
       }
     ],
     "write_scopes": [
@@ -111,7 +116,10 @@
         "contract_symbols": [
           "meridian.connectors.feeds.FeedVerticalConnector",
           "meridian.connectors.pocketcasts.PocketCastsVerticalConnector",
-          "test_feed_xxe_ssrf_and_pocketcasts_readonly_ingest"
+          "test_feed_xxe_ssrf_and_pocketcasts_readonly_ingest",
+          "meridian.connectors.feeds.FeedPollFailure",
+          "meridian.connectors.feeds.FeedIngestBatchReport",
+          "meridian.connectors.feeds.FeedLookupResult"
         ],
         "depends_on": [
           "scope_meridian_domain"
@@ -157,7 +165,8 @@
           "meridian.gateway.mcp_server.ProfileModelOverride",
           "meridian.gateway.mcp_server.ModelsTomlSection",
           "meridian.gateway.mcp_server.MeridianConnectorsToml",
-          "meridian.gateway.mcp_server.resolve_profile_with_overrides"
+          "meridian.gateway.mcp_server.resolve_profile_with_overrides",
+          "meridian.gateway.mcp_server.McpConnectorIngestReport"
         ],
         "depends_on": [
           "scope_meridian_connectors",
@@ -410,8 +419,8 @@
         "wall_rating": "compartment_wall",
         "module_count": 3,
         "max_modules": 35,
-        "public_symbol_count": 20,
-        "breaker_count": 9,
+        "public_symbol_count": 22,
+        "breaker_count": 11,
         "topological_rank": 2,
         "redline_status": "existing"
       },
@@ -568,6 +577,14 @@
         "redline_status": "existing"
       },
       {
+        "pin_id": "meridian/connectors::in:FeedIngestBatchReport",
+        "room_id": "meridian/connectors",
+        "symbol_name": "FeedIngestBatchReport",
+        "direction": "inbound_port",
+        "has_circuit_breaker": true,
+        "redline_status": "existing"
+      },
+      {
         "pin_id": "meridian/connectors::in:FeedJsonValue",
         "room_id": "meridian/connectors",
         "symbol_name": "FeedJsonValue",
@@ -579,6 +596,14 @@
         "pin_id": "meridian/connectors::in:FeedLookupResult",
         "room_id": "meridian/connectors",
         "symbol_name": "FeedLookupResult",
+        "direction": "inbound_port",
+        "has_circuit_breaker": true,
+        "redline_status": "existing"
+      },
+      {
+        "pin_id": "meridian/connectors::in:FeedPollFailure",
+        "room_id": "meridian/connectors",
+        "symbol_name": "FeedPollFailure",
         "direction": "inbound_port",
         "has_circuit_breaker": true,
         "redline_status": "existing"
@@ -1528,9 +1553,21 @@
         "guard_kind": "strict_schema"
       },
       {
+        "breaker_id": "meridian/connectors::cb:FeedIngestBatchReport",
+        "room_id": "meridian/connectors",
+        "symbol_name": "FeedIngestBatchReport",
+        "guard_kind": "strict_schema"
+      },
+      {
         "breaker_id": "meridian/connectors::cb:FeedLookupResult",
         "room_id": "meridian/connectors",
         "symbol_name": "FeedLookupResult",
+        "guard_kind": "strict_schema"
+      },
+      {
+        "breaker_id": "meridian/connectors::cb:FeedPollFailure",
+        "room_id": "meridian/connectors",
+        "symbol_name": "FeedPollFailure",
         "guard_kind": "strict_schema"
       },
       {
@@ -2174,7 +2211,7 @@
     ],
     "invariant_pins": [],
     "redlines": [],
-    "netlist_digest": "sha256:9e8ae91d372cfa8948a299b5276315e117006b089cc6d2de5b769f9323912bb5"
+    "netlist_digest": "sha256:4ce5dc1303bd24a698bf0edab647f99e1058e3a6626017edaf0b9008d9e2bbdd"
   },
   "inspection_report": {
     "permit_id": "PERMIT-MERIDIAN-V010",
@@ -2485,10 +2522,10 @@
       "JBC-VRF-006"
     ],
     "exercised_variance_ids": [],
-    "artifact_digest": "5bd74abe82a12cb17001e754d0c76e439ea239f8dc3afdc665d75b32725f76bc",
-    "blueprint_netlist_digest": "sha256:9e8ae91d372cfa8948a299b5276315e117006b089cc6d2de5b769f9323912bb5",
-    "smt_proof_digest": "sha256:58ca048aee550d7a9bd5aa1fafde7e45450152b891233398583a138e1c869ec1",
+    "artifact_digest": "9f201f4147b4ce352f1aaaeaccbbfb946b3af4448f81669ca849de9f9ed6e0c5",
+    "blueprint_netlist_digest": "sha256:4ce5dc1303bd24a698bf0edab647f99e1058e3a6626017edaf0b9008d9e2bbdd",
+    "smt_proof_digest": "sha256:68e0da3e7bd9e71a7c54a6db804b3233600f6d8fc7e2658b1dacd71d2700641e",
     "proved_deductive_count": 5,
-    "inspector_seal": "sha256:ec2a871a92113201fe938e225ffa03ee7c7c4b569b91d62c66553d3e10e50305"
+    "inspector_seal": "sha256:9906cb8bf7d6131ca28da7d41a405fe385a5be5fbe5d1ddd65df6f82fcd63cc0"
   }
 }

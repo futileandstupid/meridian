@@ -56,9 +56,9 @@
     },
     {
       "axis": "scope_and_exclusions",
-      "summary": "Sequential mandate slices (domain, connectors, profiles, gateway, defense-in-depth hardening, v0.2.0 AWS bedrock runtime and Capacities OpenAPI v2 wiring, and v0.2.2 layered [models] overrides and agent-turn timeout alignment) inside src/meridian/.",
+      "summary": "Sequential mandate slices (domain, connectors, profiles, gateway, defense-in-depth hardening, v0.2.0 AWS bedrock runtime and Capacities OpenAPI v2 wiring, v0.2.2 layered [models] overrides and agent-turn timeout alignment, and v0.2.3 multi-feed fault isolation with fail-closed security airlocks) inside src/meridian/.",
       "decided_constraints": [
-        "Sequential mandate slices (domain, connectors, profiles, gateway, defense-in-depth hardening, v0.2.0 AWS bedrock runtime and Capacities OpenAPI v2 wiring, and v0.2.2 layered [models] overrides and agent-turn timeout alignment) inside src/meridian/."
+        "Sequential mandate slices (domain, connectors, profiles, gateway, defense-in-depth hardening, v0.2.0 AWS bedrock runtime and Capacities OpenAPI v2 wiring, v0.2.2 layered [models] overrides and agent-turn timeout alignment, and v0.2.3 multi-feed fault isolation with fail-closed security airlocks) inside src/meridian/."
       ]
     }
   ],
@@ -522,6 +522,72 @@
         "Mutating upstream augur research kernel or bedrock persistence port protocols."
       ],
       "open_ambiguities": []
+    },
+    {
+      "mandate_id": "MND-MERIDIAN-12-FEED-ISOLATION-INV019",
+      "title": "Slice 8 — Multi-Feed Upstream Fault Isolation, Healthy-Only CAS Watermarks, and Fail-Closed Security Airlocks",
+      "objective": "Define frozen FeedPollFailure and FeedIngestBatchReport schemas, extend FeedLookupResult and McpConnectorIngestReport with failed_feeds diagnostics, isolate per-feed HTTP, transport, byte-cap, and non-XXE syntax errors during multi-feed polling while advancing CAS watermarks strictly on healthy feeds and failing closed on all-feeds-dead batches, single-target polls, and INV-004 SSRF or XXE airlock violations, and bump version to 0.2.3.",
+      "invariants": [
+        {
+          "invariant_id": "INV-019",
+          "statement": "During multi-feed polling (len(targets) > 1 in _fetch_plane_b_items, feeds_search_items, and FeedVerticalConnector.ingest_with_quarantine), per-feed upstream transport errors, HTTP 4xx/5xx errors, 512 KiB streaming cap overflows, and non-XXE XML/JSON syntax errors are recorded in failed_feeds while healthy feeds continue polling and advance CAS watermarks, whereas all-feeds-dead batches, single-target requests (len(targets) == 1), and INV-004 SSRF or XML DOCTYPE/ENTITY XXE violations fail closed immediately.",
+          "verification_symbol": "meridian.connectors.feeds.FeedIngestBatchReport"
+        }
+      ],
+      "write_scopes": [
+        {
+          "scope_id": "scope_meridian_connectors_v023",
+          "owned_files": [
+            "src/meridian/connectors/__init__.py",
+            "src/meridian/connectors/feeds.py"
+          ],
+          "contract_symbols": [
+            "meridian.connectors.feeds.FeedPollFailure",
+            "meridian.connectors.feeds.FeedIngestBatchReport",
+            "meridian.connectors.feeds.FeedLookupResult",
+            "meridian.connectors.feeds.FeedVerticalConnector"
+          ],
+          "depends_on": []
+        },
+        {
+          "scope_id": "scope_meridian_gateway_v023",
+          "owned_files": [
+            "pyproject.toml",
+            "src/meridian/gateway/cli.py",
+            "src/meridian/gateway/mcp_server.py"
+          ],
+          "contract_symbols": [
+            "meridian.gateway.mcp_server.McpConnectorIngestReport",
+            "meridian.gateway.mcp_server.build_meridian_mcp_server",
+            "meridian.gateway.cli.run_meridian_cli"
+          ],
+          "depends_on": [
+            "scope_meridian_connectors_v023"
+          ]
+        },
+        {
+          "scope_id": "scope_v023_tests",
+          "owned_files": [
+            "tests/test_gateway_cli_and_mcp.py",
+            "tests/test_vertical_connectors.py"
+          ],
+          "contract_symbols": [
+            "test_inv019_multi_feed_fault_isolation_watermarks_and_security_airlocks",
+            "test_hypothesis_inv019_multi_feed_quarantine_vs_fail_closed_airlocks",
+            "test_inv019_cli_and_mcp_vertical_ingest_failed_feeds_and_version"
+          ],
+          "depends_on": [
+            "scope_meridian_connectors_v023",
+            "scope_meridian_gateway_v023"
+          ]
+        }
+      ],
+      "required_dependencies": [],
+      "consultation_targets": [],
+      "out_of_scope": [
+        "Mutating upstream augur research kernel or bedrock persistence port protocols."
+      ],
+      "open_ambiguities": []
     }
   ],
   "mandate_dependencies": [],
@@ -721,7 +787,35 @@
       ],
       "escalated_triggers": [],
       "rationale": "Mandate fits within JBC-COG-006 floorplate ceilings without uncontained satellite shear."
+    },
+    {
+      "mandate_id": "MND-MERIDIAN-12-FEED-ISOLATION-INV019",
+      "disposition": "in_package",
+      "existing_prod_modules": 16,
+      "projected_package_modules": 16,
+      "max_package_modules": 100,
+      "exceeds_package_ceiling": false,
+      "projected_compartment_modules": 5,
+      "max_compartment_modules": 35,
+      "exceeds_compartment_ceiling": false,
+      "inbound_core_importers": 4,
+      "is_zero_fan_in_satellite": false,
+      "public_api_sufficient": false,
+      "net_new_runtime_deps": [],
+      "baseline_triggers": [
+        "constrained_domain",
+        "external_boundary",
+        "universal"
+      ],
+      "mandate_triggers": [
+        "constrained_domain",
+        "external_boundary",
+        "universal",
+        "verification_suite"
+      ],
+      "escalated_triggers": [],
+      "rationale": "Mandate fits within JBC-COG-006 floorplate ceilings without uncontained satellite shear."
     }
   ],
-  "charter_seal": "sha256:d886bd954949da8e19e26dce4e66861f9e29b7f78156437c357e1c18da00684f"
+  "charter_seal": "sha256:5b1fe87429ab7f6edf6728e43fe34133e9060c98509f80a01fd292a340453095"
 }

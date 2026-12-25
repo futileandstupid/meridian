@@ -7,6 +7,7 @@ import io
 import json
 import shutil
 import tempfile
+import tomllib
 from collections.abc import Awaitable, Mapping, Sequence
 from pathlib import Path
 
@@ -60,7 +61,7 @@ from mcp.types import CallToolResult
 from pydantic import SecretStr, ValidationError
 from pydantic_ai.models.test import TestModel
 
-from meridian.connectors import FeedConnectorConfig, FeedVerticalConnector
+from meridian.connectors import FeedConnectorConfig, FeedPollFailure, FeedVerticalConnector
 from meridian.domain import DomainProfileRunResult
 from meridian.gateway import (
     BedrockTomlSection,
@@ -1104,7 +1105,7 @@ async def _assert_inv015_inv016_ingest_and_mcp_toml(
             falsifier_model_override=cli_deps.falsifier_runtime_model,
         ),
     )
-    assert mcp_server.version == "0.2.2"
+    assert mcp_server.version == "0.2.3"
     _ = await mcp_server.call_tool(
         "meridian_run_profile",
         {
@@ -1453,3 +1454,134 @@ def test_hypothesis_inv017_four_tier_precedence_and_family_gate(
             models_toml=models_sec,
             call_override=call_ov,
         )
+
+
+async def _assert_inv019_mcp_and_all_dead_gateway(
+    tmp_path: Path,
+    mock_http: httpx.AsyncClient,
+    base_deps: MeridianCliDependencies,
+) -> None:
+    mcp_store = LocalSqliteStateStore(ContainedPath.from_parts(tmp_path, "inv019_mcp.db"))
+    mcp_feed_conn = FeedVerticalConnector(
+        FeedConnectorConfig.from_unclamped(
+            feed_urls=(
+                "https://feeds.example.com/dead-404.xml",
+                "https://feeds.example.com/rss.xml",
+            )
+        ),
+        state_store=mcp_store,
+        http_client=mock_http,
+    )
+    server = build_meridian_mcp_server(
+        ContainedPath.from_parts(tmp_path, "inv019_mcp_ws").resolved_path,
+        connectors=(mcp_feed_conn, _GatedWriteStubConnector("stub_ok")),
+        runtime_deps=MeridianMcpDependencies(
+            search_provider=base_deps.search_provider,
+            artifact_lake=base_deps.artifact_lake,
+            hybrid_index=base_deps.hybrid_index,
+            state_store=mcp_store,
+        ),
+    )
+    assert server.version == "0.2.3"
+    mcp_res = await server.call_tool(
+        "meridian_ingest_vertical",
+        {"connector_id": "feeds", "limit": 10},
+    )
+    assert isinstance(mcp_res, CallToolResult)
+    parsed_mcp = McpConnectorIngestReport.model_validate_json(
+        json.dumps(mcp_res.structured_content)
+    )
+    assert parsed_mcp.envelopes_ingested == 1
+    assert len(parsed_mcp.failed_feeds) == 1
+    assert parsed_mcp.failed_feeds[0].feed_url == "https://feeds.example.com/dead-404.xml"
+
+    stub_res = await server.call_tool(
+        "meridian_ingest_vertical",
+        {"connector_id": "stub_ok", "limit": 5},
+    )
+    assert isinstance(stub_res, CallToolResult)
+    parsed_stub = McpConnectorIngestReport.model_validate_json(
+        json.dumps(stub_res.structured_content)
+    )
+    assert parsed_stub.failed_feeds == ()
+
+    stub_pc_deps = base_deps.model_copy(
+        update={"connectors": (_GatedWriteStubConnector("pocketcasts"),)}
+    )
+    rc_stub, out_stub, _ = _run_cli_capture(
+        ("ingest-vertical", "--connector", "pocketcasts", "--limit", "5"),
+        tmp_path,
+        deps=stub_pc_deps,
+    )
+    assert rc_stub == 0
+    assert McpConnectorIngestReport.model_validate_json(out_stub).failed_feeds == ()
+
+    dead_conn = FeedVerticalConnector(
+        FeedConnectorConfig.from_unclamped(
+            feed_urls=(
+                "https://feeds.example.com/dead-404.xml",
+                "https://feeds.example.com/dead-503.xml",
+            )
+        ),
+        state_store=mcp_store,
+        http_client=mock_http,
+    )
+    dead_cli_deps = base_deps.model_copy(update={"connectors": (dead_conn,)})
+    rc_dead, _out_dead, err_dead = _run_cli_capture(
+        ("ingest-vertical", "--connector", "feeds", "--limit", "10"),
+        tmp_path,
+        deps=dead_cli_deps,
+    )
+    assert rc_dead == 1 and "dead-404.xml" in err_dead
+
+    dead_server = build_meridian_mcp_server(
+        ContainedPath.from_parts(tmp_path, "inv019_dead_ws").resolved_path,
+        connectors=(dead_conn,),
+    )
+    with pytest.raises(ToolError, match=r"dead-404\.xml"):
+        await dead_server.call_tool("meridian_ingest_vertical", {"connector_id": "feeds"})
+
+
+async def test_inv019_cli_and_mcp_vertical_ingest_failed_feeds_and_version(
+    tmp_path: Path,
+) -> None:
+    """CLI and stdio MCP surface McpConnectorIngestReport.failed_feeds and v0.2.3 version."""
+    repo_anchor = Path(__file__).resolve().parents[1]
+    pyproject_cp = ContainedPath.from_parts(repo_anchor, "pyproject.toml")
+    pyproject_doc = tomllib.loads(pyproject_cp.resolved_path.read_text(encoding="utf-8"))
+    project_tbl = pyproject_doc.get("project", {})
+    assert isinstance(project_tbl, dict) and project_tbl.get("version") == "0.2.3"
+
+    def _handler(req: httpx.Request) -> httpx.Response:
+        if req.url.path == "/rss.xml":
+            return httpx.Response(200, content=_RSS_WIRE_XML)
+        if req.url.path == "/dead-503.xml":
+            return httpx.Response(503)
+        return httpx.Response(404)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(_handler)) as mock_http:
+        cli_store = LocalSqliteStateStore(ContainedPath.from_parts(tmp_path, "inv019_cli.db"))
+        cli_feed_conn = FeedVerticalConnector(
+            FeedConnectorConfig.from_unclamped(
+                feed_urls=(
+                    "https://feeds.example.com/dead-404.xml",
+                    "https://feeds.example.com/rss.xml",
+                )
+            ),
+            state_store=cli_store,
+            http_client=mock_http,
+        )
+        cli_deps = _build_cli_research_deps(tmp_path, feed_conn=cli_feed_conn)
+        rc_ing, out_ing, err_ing = _run_cli_capture(
+            ("ingest-vertical", "--connector", "feeds", "--limit", "10"),
+            tmp_path,
+            deps=cli_deps,
+        )
+        assert rc_ing == 0, err_ing
+        cli_rep = McpConnectorIngestReport.model_validate_json(out_ing)
+        assert cli_rep.envelopes_ingested == 1
+        assert len(cli_rep.failed_feeds) == 1
+        assert isinstance(cli_rep.failed_feeds[0], FeedPollFailure)
+        assert cli_rep.failed_feeds[0].feed_url == "https://feeds.example.com/dead-404.xml"
+
+        await _assert_inv019_mcp_and_all_dead_gateway(tmp_path, mock_http, cli_deps)
