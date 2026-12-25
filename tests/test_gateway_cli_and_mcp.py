@@ -884,7 +884,7 @@ def _assert_inv015_manifest_port_binding_and_escapes(
 
     monkeypatch.setattr(
         "lancedb.connect",
-        lambda _uri: object(),
+        lambda _uri, **_kw: object(),
     )
     aws_ports = resolve_meridian_bedrock_ports(
         ws,
@@ -1095,7 +1095,7 @@ async def _assert_inv015_inv016_ingest_and_mcp_toml(
             falsifier_model_override=cli_deps.falsifier_runtime_model,
         ),
     )
-    assert mcp_server.version == "0.2.0"
+    assert mcp_server.version == "0.2.1"
     _ = await mcp_server.call_tool(
         "meridian_run_profile",
         {
