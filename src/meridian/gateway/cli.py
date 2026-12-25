@@ -27,7 +27,7 @@ from jezz.secrets import GuardedSecretProvider
 from mcp.server.mcpserver import MCPServer
 from pydantic import BaseModel, Field
 
-from meridian.connectors import GuardedAsyncHttpClient, GuardedStateStore
+from meridian.connectors import FeedVerticalConnector, GuardedAsyncHttpClient, GuardedStateStore
 from meridian.gateway.bedrock_runtime import (
     CapacitiesCliOverrides,
     CapacitiesTomlSection,
@@ -393,6 +393,33 @@ def _resolve_vertical_for_cli(
     )
 
 
+def _run_cli_vertical_poll(
+    matched: ConnectorPort,
+    limit: int,
+    timeout_sec: float,
+) -> McpConnectorIngestReport:
+    if isinstance(matched, FeedVerticalConnector):
+        feed_rep = _run_coro_sync(
+            matched.ingest_with_quarantine(limit=limit),
+            timeout_sec=timeout_sec,
+        )
+        return McpConnectorIngestReport(
+            connector_id=matched.connector_id,
+            envelopes_ingested=len(feed_rep.envelopes),
+            envelopes=feed_rep.envelopes,
+            failed_feeds=feed_rep.failed_feeds,
+        )
+    envelopes = _run_coro_sync(
+        matched.ingest_batch(limit=limit),
+        timeout_sec=timeout_sec,
+    )
+    return McpConnectorIngestReport(
+        connector_id=matched.connector_id,
+        envelopes_ingested=len(envelopes),
+        envelopes=envelopes,
+    )
+
+
 def _handle_ingest_vertical(
     args: argparse.Namespace,
     root: Path,
@@ -408,15 +435,7 @@ def _handle_ingest_vertical(
             "--config / .meridian/connectors.toml or CLI connector flags."
         )
         raise ValueError(msg)
-    envelopes = _run_coro_sync(
-        matched.ingest_batch(limit=int(args.limit)),
-        timeout_sec=_resolve_coro_timeout(deps),
-    )
-    rep = McpConnectorIngestReport(
-        connector_id=matched.connector_id,
-        envelopes_ingested=len(envelopes),
-        envelopes=envelopes,
-    )
+    rep = _run_cli_vertical_poll(matched, int(args.limit), _resolve_coro_timeout(deps))
     _emit(stdout, rep.model_dump_json(indent=2))
     return 0
 

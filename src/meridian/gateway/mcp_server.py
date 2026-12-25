@@ -45,6 +45,7 @@ from pydantic import AfterValidator, AliasChoices, BaseModel, Field
 
 from meridian.connectors import (
     FeedConnectorConfig,
+    FeedPollFailure,
     FeedVerticalConnector,
     GuardedAsyncHttpClient,
     GuardedStateStore,
@@ -82,7 +83,7 @@ type ConnectorSeq = Annotated[Sequence[GuardedConnector], Field(max_length=32)]
 type GuardedSearchPort = Annotated[SearchProviderPort, InstanceGuard(SearchProviderPort)]
 
 DEFAULT_CONNECTORS_TOML_REL: Final[str] = ".meridian/connectors.toml"
-_SERVER_VERSION: Final[str] = "0.2.2"
+_SERVER_VERSION: Final[str] = "0.2.3"
 _MCP_HANDLER_TIMEOUT_SEC: Final[float] = 600.0
 _INSTRUCTIONS: Final[str] = (
     "Meridian Domain Research Profiles & Vertical Connector Hub. Exposes least-privilege "
@@ -255,6 +256,11 @@ class McpConnectorIngestReport(BaseModel):
         tuple[ValidatedCoreEnvelope, ...],
         WIRE_TUPLE_VALIDATOR,
         Field(max_length=500),
+    ] = ()
+    failed_feeds: Annotated[
+        tuple[FeedPollFailure, ...],
+        WIRE_TUPLE_VALIDATOR,
+        Field(max_length=64),
     ] = ()
 
 
@@ -503,6 +509,18 @@ async def _execute_mcp_profile_tool(
         raise ToolError(detail) from exc
 
 
+async def _poll_vertical_connector(
+    connector: ConnectorPort,
+    limit: BoundedIngestBatchLimit,
+) -> tuple[tuple[ValidatedCoreEnvelope, ...], tuple[FeedPollFailure, ...]]:
+    async with asyncio.timeout(_MCP_HANDLER_TIMEOUT_SEC):
+        if isinstance(connector, FeedVerticalConnector):
+            report = await connector.ingest_with_quarantine(limit=limit)
+            return report.envelopes, report.failed_feeds
+        envelopes = await connector.ingest_batch(limit=limit)
+        return envelopes, ()
+
+
 async def _execute_mcp_vertical_ingest(
     connector_by_id: Mapping[str, ConnectorPort],
     connector_id: str,
@@ -514,8 +532,8 @@ async def _execute_mcp_vertical_ingest(
         msg = f"Unknown connector_id '{connector_id}'. Registered connectors: {known}."
         raise ToolError(msg)
     try:
-        envelopes = await asyncio.wait_for(
-            connector.ingest_batch(limit=limit),
+        envelopes, failed_feeds = await asyncio.wait_for(
+            _poll_vertical_connector(connector, limit),
             timeout=_MCP_HANDLER_TIMEOUT_SEC,
         )
     except ToolError:
@@ -533,6 +551,7 @@ async def _execute_mcp_vertical_ingest(
         connector_id=connector.connector_id,
         envelopes_ingested=len(envelopes),
         envelopes=envelopes,
+        failed_feeds=failed_feeds,
     )
 
 

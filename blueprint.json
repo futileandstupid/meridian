@@ -24,8 +24,8 @@
       "wall_rating": "compartment_wall",
       "module_count": 3,
       "max_modules": 35,
-      "public_symbol_count": 20,
-      "breaker_count": 9,
+      "public_symbol_count": 22,
+      "breaker_count": 11,
       "topological_rank": 2,
       "redline_status": "existing"
     },
@@ -182,6 +182,14 @@
       "redline_status": "existing"
     },
     {
+      "pin_id": "meridian/connectors::in:FeedIngestBatchReport",
+      "room_id": "meridian/connectors",
+      "symbol_name": "FeedIngestBatchReport",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
       "pin_id": "meridian/connectors::in:FeedJsonValue",
       "room_id": "meridian/connectors",
       "symbol_name": "FeedJsonValue",
@@ -193,6 +201,14 @@
       "pin_id": "meridian/connectors::in:FeedLookupResult",
       "room_id": "meridian/connectors",
       "symbol_name": "FeedLookupResult",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/connectors::in:FeedPollFailure",
+      "room_id": "meridian/connectors",
+      "symbol_name": "FeedPollFailure",
       "direction": "inbound_port",
       "has_circuit_breaker": true,
       "redline_status": "existing"
@@ -1142,9 +1158,21 @@
       "guard_kind": "strict_schema"
     },
     {
+      "breaker_id": "meridian/connectors::cb:FeedIngestBatchReport",
+      "room_id": "meridian/connectors",
+      "symbol_name": "FeedIngestBatchReport",
+      "guard_kind": "strict_schema"
+    },
+    {
       "breaker_id": "meridian/connectors::cb:FeedLookupResult",
       "room_id": "meridian/connectors",
       "symbol_name": "FeedLookupResult",
+      "guard_kind": "strict_schema"
+    },
+    {
+      "breaker_id": "meridian/connectors::cb:FeedPollFailure",
+      "room_id": "meridian/connectors",
+      "symbol_name": "FeedPollFailure",
       "guard_kind": "strict_schema"
     },
     {
@@ -1788,5 +1816,5 @@
   ],
   "invariant_pins": [],
   "redlines": [],
-  "netlist_digest": "sha256:9e8ae91d372cfa8948a299b5276315e117006b089cc6d2de5b769f9323912bb5"
+  "netlist_digest": "sha256:4ce5dc1303bd24a698bf0edab647f99e1058e3a6626017edaf0b9008d9e2bbdd"
 }
