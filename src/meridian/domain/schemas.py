@@ -18,6 +18,7 @@ from alloy.domain import (
 )
 from augur.connectors import CapacitiesDraftMode, CapacitiesDraftPublishReceipt
 from augur.domain import (
+    BoundedAgentTurnTimeoutSec,
     CapabilityToolName,
     ConfidenceScore,
     EpistemicDossier,
@@ -192,6 +193,7 @@ class DomainResearchProfile(BaseModel):
     corpus_namespace: IdentifierStr = "meridian_research"
     max_sources: BoundedProfileMaxSources = 5
     timeout_sec: BoundedHttpTimeoutSec = 30
+    agent_timeout_sec: BoundedAgentTurnTimeoutSec = 120
     default_capacities_mode: CapacitiesDraftMode = CapacitiesDraftMode.MARKDOWN_OBJECT
     rubric_criteria: Annotated[
         tuple[DomainRubricCriterion, ...],
@@ -216,6 +218,39 @@ class DomainResearchProfile(BaseModel):
             )
             raise ValueError(msg)
         return self
+
+
+@jezz_callable
+def resolve_effective_profile(
+    profile: DomainResearchProfile,
+    *,
+    synthesizer_model: IdentifierStr | None = None,
+    falsifier_model: IdentifierStr | None = None,
+    agent_timeout_sec: BoundedAgentTurnTimeoutSec | None = None,
+) -> DomainResearchProfile:
+    """Re-validate ``profile`` with resolved model and agent-turn timeout overrides (INV-017)."""
+    eff_synth = synthesizer_model if synthesizer_model is not None else profile.synthesizer_model
+    eff_fals = falsifier_model if falsifier_model is not None else profile.falsifier_model
+    eff_agent_timeout = (
+        agent_timeout_sec if agent_timeout_sec is not None else profile.agent_timeout_sec
+    )
+    return DomainResearchProfile(
+        profile_id=profile.profile_id,
+        kind=profile.kind,
+        title=profile.title,
+        description=profile.description,
+        session_ceiling=profile.session_ceiling,
+        allowed_connector_ids=profile.allowed_connector_ids,
+        allowed_capability_names=profile.allowed_capability_names,
+        synthesizer_model=eff_synth,
+        falsifier_model=eff_fals,
+        corpus_namespace=profile.corpus_namespace,
+        max_sources=profile.max_sources,
+        timeout_sec=profile.timeout_sec,
+        agent_timeout_sec=eff_agent_timeout,
+        default_capacities_mode=profile.default_capacities_mode,
+        rubric_criteria=profile.rubric_criteria,
+    )
 
 
 def _enforce_non_empty_provenance_spans(

@@ -6,6 +6,8 @@ from pathlib import Path
 import pytest
 from augur.connectors import CapacitiesDraftMode, CapacitiesDraftPublishReceipt
 from augur.domain import (
+    MAX_AGENT_TURN_TIMEOUT_SEC,
+    MIN_AGENT_TURN_TIMEOUT_SEC,
     ClaimDisposition,
     EpistemicDossier,
     FalsificationVerdict,
@@ -18,6 +20,7 @@ from hypothesis import strategies as st
 from jezz.guards import ContainedPath
 from pydantic import ValidationError
 
+from meridian.domain import resolve_effective_profile
 from meridian.domain.schemas import (
     AdvisorySeverity,
     CrossContextKnowledgeNote,
@@ -661,3 +664,99 @@ def test_inv015_inv016_s3_provenance_and_builtin_daily_note_defaults() -> None:
         rubric_audit=audit,
     )
     assert res.domain_records[0].provenance_spans[0].artifact_uri == s3_uri
+
+
+def test_inv017_inv018_resolve_effective_profile_and_agent_timeout_bounds() -> None:
+    """DomainResearchProfile bounds agent_timeout_sec and enforces INV-003 overrides."""
+    builtins = list_builtin_profiles()
+    for builtin in builtins:
+        assert builtin.timeout_sec == 30
+        assert builtin.agent_timeout_sec == 120
+
+    base = builtins[0]
+    unchanged = resolve_effective_profile(base)
+    assert unchanged == base
+
+    overridden = resolve_effective_profile(
+        base,
+        synthesizer_model="antigravity:claude-sonnet-5-5-low",
+        falsifier_model="google:gemini-3.8-flash",
+        agent_timeout_sec=240,
+    )
+    assert overridden.synthesizer_model == "antigravity:claude-sonnet-5-5-low"
+    assert overridden.falsifier_model == "google:gemini-3.8-flash"
+    assert overridden.agent_timeout_sec == 240
+    assert overridden.timeout_sec == 30
+
+    for bad_agent_timeout in (
+        0,
+        MIN_AGENT_TURN_TIMEOUT_SEC - 1,
+        MAX_AGENT_TURN_TIMEOUT_SEC + 1,
+        601,
+    ):
+        with pytest.raises(ValidationError):
+            resolve_effective_profile(base, agent_timeout_sec=bad_agent_timeout)
+
+    for bad_synth, bad_fals in (
+        ("google:gemini-3.8-flash", "google:gemini-3.8-pro"),
+        ("antigravity:gemini-3.8-flash", "google:gemini-3.8-pro"),
+        ("antigravity:claude-sonnet-5-5-low", "anthropic:claude-sonnet-4-6"),
+        (None, "antigravity:gemini-3.8-flash"),
+    ):
+        with pytest.raises(ValueError, match="distinct synthesizer and falsifier model families"):
+            resolve_effective_profile(
+                base,
+                synthesizer_model=bad_synth,
+                falsifier_model=bad_fals,
+            )
+
+
+@given(
+    distinct_pair=st.sampled_from(
+        (
+            ("antigravity:claude-sonnet-5-5-low", "google:gemini-3.8-flash"),
+            ("openai:gpt-5", "google-vertex:gemini-3.8-pro"),
+            ("mistral:mistral-large-latest", "anthropic:claude-sonnet-4-6"),
+            ("google:gemini-3.8-flash", "antigravity:claude-sonnet-5-5-low"),
+        )
+    ),
+    same_pair=st.sampled_from(
+        (
+            ("antigravity:gemini-3.8-flash", "google:gemini-3.8-flash"),
+            ("google:gemini-3.8-flash", "google-gla:gemini-3.8-pro"),
+            ("antigravity:claude-sonnet-5-5-low", "anthropic:claude-opus-4-6"),
+            ("openai:gpt-5", "openai-responses:o4-mini"),
+        )
+    ),
+    agent_timeout=st.integers(
+        min_value=MIN_AGENT_TURN_TIMEOUT_SEC,
+        max_value=MAX_AGENT_TURN_TIMEOUT_SEC,
+    ),
+)
+def test_hypothesis_inv017_resolve_effective_profile_cross_family_and_timeout(
+    distinct_pair: tuple[str, str],
+    same_pair: tuple[str, str],
+    agent_timeout: int,
+) -> None:
+    """Property: resolve_effective_profile admits distinct families and rejects same-family."""
+    base = list_builtin_profiles()[0]
+    ok_synth, ok_fals = distinct_pair
+    resolved = resolve_effective_profile(
+        base,
+        synthesizer_model=ok_synth,
+        falsifier_model=ok_fals,
+        agent_timeout_sec=agent_timeout,
+    )
+    assert resolved.synthesizer_model == ok_synth
+    assert resolved.falsifier_model == ok_fals
+    assert resolved.agent_timeout_sec == agent_timeout
+    assert 1 <= resolved.timeout_sec <= 30
+
+    bad_synth, bad_fals = same_pair
+    with pytest.raises(ValueError):
+        resolve_effective_profile(
+            base,
+            synthesizer_model=bad_synth,
+            falsifier_model=bad_fals,
+            agent_timeout_sec=agent_timeout,
+        )

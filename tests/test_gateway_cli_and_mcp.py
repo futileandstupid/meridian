@@ -4,6 +4,7 @@ import argparse
 import asyncio
 import inspect
 import io
+import json
 import shutil
 import tempfile
 from collections.abc import Awaitable, Mapping, Sequence
@@ -14,6 +15,8 @@ import pytest
 from alloy.domain import ValidatedCoreEnvelope
 from augur.connectors import CapacitiesDraftMode
 from augur.domain import (
+    MAX_AGENT_TURN_TIMEOUT_SEC,
+    MIN_AGENT_TURN_TIMEOUT_SEC,
     BoundConnectorCapability,
     BoundedHttpTimeoutSec,
     BoundedIngestBatchLimit,
@@ -23,6 +26,7 @@ from augur.domain import (
     MutationPosture,
     SearchQuery,
     SearchResultItem,
+    are_distinct_model_families,
     posture_to_rank,
 )
 from bedrock.aws import (
@@ -52,6 +56,7 @@ from jezz.guards import ContainedPath, FiniteFloat, IdentifierStr, NonNegativeIn
 from jezz.secrets import DEFAULT_AGENT_REASON
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
+from mcp.types import CallToolResult
 from pydantic import SecretStr, ValidationError
 from pydantic_ai.models.test import TestModel
 
@@ -67,16 +72,20 @@ from meridian.gateway import (
     MeridianCliDependencies,
     MeridianConnectorsToml,
     MeridianMcpDependencies,
+    ModelsTomlSection,
     PocketCastsTomlSection,
+    ProfileModelOverride,
     atomic_write_contained_text,
     build_meridian_mcp_server,
     load_contained_connectors_toml,
     resolve_meridian_bedrock_ports,
+    resolve_profile_with_overrides,
     resolve_vertical_connectors,
     run_meridian_cli,
     seal_meridian_workspace,
     write_sealed_pair_transactional,
 )
+from meridian.profiles import get_builtin_profile
 
 _RSS_WIRE_XML: bytes = (
     b'<?xml version="1.0" encoding="UTF-8"?>'
@@ -616,7 +625,7 @@ async def test_inv012_cli_deadlines_exit_codes_mcp_timeouts_and_toml_bounds(
             "meridian_run_profile",
             {"profile_id": "software_advisory", "query": "Timeout conversion"},
         )
-    assert observed_timeouts == [120.0, 120.0]
+    assert observed_timeouts == [600.0, 600.0]
 
 
 def test_transactional_two_file_sealer_rollback_and_positive_seal(tmp_path: Path) -> None:
@@ -1095,7 +1104,7 @@ async def _assert_inv015_inv016_ingest_and_mcp_toml(
             falsifier_model_override=cli_deps.falsifier_runtime_model,
         ),
     )
-    assert mcp_server.version == "0.2.1"
+    assert mcp_server.version == "0.2.2"
     _ = await mcp_server.call_tool(
         "meridian_run_profile",
         {
@@ -1108,3 +1117,339 @@ async def _assert_inv015_inv016_ingest_and_mcp_toml(
     )
     assert cap_calls[-1][0] == "/blocks/daily-note/append"
     assert cap_calls[-1][1] == "2026-03-01"
+
+
+class _CountingSearch:
+    """SearchProviderPort spy counting invocations to prove zero-I/O fail-closed rejection."""
+
+    def __init__(self, counters: dict[str, int]) -> None:
+        self._counters: dict[str, int] = counters
+
+    async def search(self, query: SearchQuery) -> tuple[SearchResultItem, ...]:
+        _ = query
+        self._counters["calls"] = self._counters.get("calls", 0) + 1
+        return ()
+
+    async def fetch(
+        self,
+        url: ShortText,
+        *,
+        timeout_sec: BoundedHttpTimeoutSec = 15,
+    ) -> FetchedDocument:
+        _ = timeout_sec
+        self._counters["calls"] = self._counters.get("calls", 0) + 1
+        return FetchedDocument(
+            url=url,
+            title="Unused",
+            content_text="Unused",
+            media_type="text/plain",
+        )
+
+
+def _assert_models_toml_validation_and_unknown_profile_rejection(tmp_path: Path) -> None:
+    ws = ContainedPath.from_parts(tmp_path, "models_toml_ws").resolved_path
+    atomic_write_contained_text(
+        ContainedPath.from_parts(ws, ".meridian/connectors.toml"),
+        "[models]\n"
+        'synthesizer_model = "antigravity:claude-sonnet-5-5-low"\n'
+        'falsifier_model = "google:gemini-3.8-flash"\n'
+        "agent_timeout_sec = 180\n\n"
+        "[models.profiles.software_advisory]\n"
+        'synthesizer_model = "openai:gpt-5"\n'
+        "agent_timeout_sec = 240\n",
+    )
+    loaded = load_contained_connectors_toml(ws)
+    assert loaded.models.synthesizer_model == "antigravity:claude-sonnet-5-5-low"
+    assert loaded.models.falsifier_model == "google:gemini-3.8-flash"
+    assert loaded.models.agent_timeout_sec == 180
+    assert loaded.models.profiles["software_advisory"] == ProfileModelOverride(
+        synthesizer_model="openai:gpt-5",
+        agent_timeout_sec=240,
+    )
+
+    bad_ws = ContainedPath.from_parts(tmp_path, "unknown_prof_ws").resolved_path
+    atomic_write_contained_text(
+        ContainedPath.from_parts(bad_ws, ".meridian/connectors.toml"),
+        '[models.profiles.nonexistent_profile]\nsynthesizer_model = "openai:gpt-5"\n',
+    )
+    with pytest.raises(ValidationError, match="nonexistent_profile"):
+        load_contained_connectors_toml(bad_ws)
+    with pytest.raises(ValidationError):
+        ModelsTomlSection(agent_timeout_sec=0)
+    with pytest.raises(ValidationError):
+        ProfileModelOverride(agent_timeout_sec=MAX_AGENT_TURN_TIMEOUT_SEC + 1)
+
+
+async def _assert_cli_and_mcp_four_tier_precedence(tmp_path: Path) -> None:
+    ws = ContainedPath.from_parts(tmp_path, "precedence_ws").resolved_path
+    atomic_write_contained_text(
+        ContainedPath.from_parts(ws, ".meridian/connectors.toml"),
+        "[models]\n"
+        'synthesizer_model = "antigravity:claude-sonnet-5-5-low"\n'
+        'falsifier_model = "google:gemini-3.8-flash"\n'
+        "agent_timeout_sec = 180\n\n"
+        "[models.profiles.software_advisory]\n"
+        'synthesizer_model = "openai:gpt-5"\n'
+        "agent_timeout_sec = 240\n",
+    )
+    cli_deps = _build_cli_research_deps(tmp_path)
+    assert cli_deps.cli_timeout_sec == 600.0
+
+    rc_t3, out_t3, _ = _run_cli_capture(
+        ("run-profile", "--profile", "personal_synthesis", "--query", "Tier 3 global TOML"),
+        ws,
+        deps=cli_deps,
+    )
+    assert rc_t3 == 0
+    res_t3 = DomainProfileRunResult.model_validate_json(out_t3)
+    assert res_t3.dossier.synthesizer_model == "antigravity:claude-sonnet-5-5-low"
+    assert res_t3.dossier.falsifier_model == "google:gemini-3.8-flash"
+
+    rc_t2, out_t2, _ = _run_cli_capture(
+        ("run-profile", "--profile", "software_advisory", "--query", "Tier 2 profile TOML"),
+        ws,
+        deps=cli_deps,
+    )
+    assert rc_t2 == 0
+    res_t2 = DomainProfileRunResult.model_validate_json(out_t2)
+    assert res_t2.dossier.synthesizer_model == "openai:gpt-5"
+    assert res_t2.dossier.falsifier_model == "google:gemini-3.8-flash"
+
+    rc_t1, out_t1, _ = _run_cli_capture(
+        (
+            "run-profile",
+            "--profile",
+            "software_advisory",
+            "--query",
+            "Tier 1 CLI flags",
+            "--synthesizer-model",
+            "mistral:mistral-large-latest",
+            "--falsifier-model",
+            "anthropic:claude-sonnet-4-6",
+            "--agent-timeout-sec",
+            "300",
+        ),
+        ws,
+        deps=cli_deps,
+    )
+    assert rc_t1 == 0
+    res_t1 = DomainProfileRunResult.model_validate_json(out_t1)
+    assert res_t1.dossier.synthesizer_model == "mistral:mistral-large-latest"
+    assert res_t1.dossier.falsifier_model == "anthropic:claude-sonnet-4-6"
+
+    await _assert_mcp_override_tool_execution(ws, cli_deps)
+
+
+async def _assert_mcp_override_tool_execution(
+    ws: Path,
+    cli_deps: MeridianCliDependencies,
+) -> None:
+    server = build_meridian_mcp_server(
+        ws,
+        runtime_deps=MeridianMcpDependencies(
+            search_provider=cli_deps.search_provider,
+            artifact_lake=cli_deps.artifact_lake,
+            hybrid_index=cli_deps.hybrid_index,
+            state_store=cli_deps.state_store,
+            secret_provider=cli_deps.secret_provider,
+            synthesizer_model_override=cli_deps.synthesizer_runtime_model,
+            falsifier_model_override=cli_deps.falsifier_runtime_model,
+        ),
+    )
+    tools = {t.name: t for t in await server.list_tools()}
+    run_schema = tools["meridian_run_profile"].input_schema
+    props = run_schema.get("properties", {})
+    assert isinstance(props, dict)
+    assert {"synthesizer_model", "falsifier_model", "agent_timeout_sec"}.issubset(props)
+
+    mcp_t2 = await server.call_tool(
+        "meridian_run_profile",
+        {"profile_id": "software_advisory", "query": "MCP Tier 2 TOML"},
+    )
+    assert isinstance(mcp_t2, CallToolResult)
+    parsed_mcp_t2 = DomainProfileRunResult.model_validate_json(
+        json.dumps(mcp_t2.structured_content)
+    )
+    assert parsed_mcp_t2.dossier.synthesizer_model == "openai:gpt-5"
+    assert parsed_mcp_t2.dossier.falsifier_model == "google:gemini-3.8-flash"
+
+    mcp_t1 = await server.call_tool(
+        "meridian_run_profile",
+        {
+            "profile_id": "software_advisory",
+            "query": "MCP Tier 1 explicit args",
+            "synthesizer_model": "antigravity:claude-sonnet-5-5-low",
+            "falsifier_model": "google:gemini-3.8-flash",
+            "agent_timeout_sec": 260,
+        },
+    )
+    assert isinstance(mcp_t1, CallToolResult)
+    parsed_mcp_t1 = DomainProfileRunResult.model_validate_json(
+        json.dumps(mcp_t1.structured_content)
+    )
+    assert parsed_mcp_t1.dossier.synthesizer_model == "antigravity:claude-sonnet-5-5-low"
+    assert parsed_mcp_t1.dossier.falsifier_model == "google:gemini-3.8-flash"
+
+
+async def _assert_same_family_overrides_fail_closed_zero_io(tmp_path: Path) -> None:
+    ws = ContainedPath.from_parts(tmp_path, "fail_closed_ws").resolved_path
+    counters: dict[str, int] = {}
+    base_deps = _build_cli_research_deps(tmp_path)
+    spy_cli_deps = base_deps.model_copy(update={"search_provider": _CountingSearch(counters)})
+
+    for bad_argv in (
+        (
+            "run-profile",
+            "--query",
+            "same google",
+            "--synthesizer-model",
+            "google:gemini-3.8-flash",
+            "--falsifier-model",
+            "google:gemini-3.8-pro",
+        ),
+        (
+            "run-profile",
+            "--query",
+            "agy gemini vs google",
+            "--synthesizer-model",
+            "antigravity:gemini-3.8-flash",
+            "--falsifier-model",
+            "google:gemini-3.8-flash",
+        ),
+        (
+            "run-profile",
+            "--query",
+            "invalid timeout",
+            "--agent-timeout-sec",
+            "0",
+        ),
+    ):
+        rc_bad, _, err_bad = _run_cli_capture(bad_argv, ws, deps=spy_cli_deps)
+        assert rc_bad == 1 and "meridian error:" in err_bad
+        assert counters.get("calls", 0) == 0
+
+    server = build_meridian_mcp_server(
+        ws,
+        runtime_deps=MeridianMcpDependencies(
+            search_provider=_CountingSearch(counters),
+            artifact_lake=base_deps.artifact_lake,
+            hybrid_index=base_deps.hybrid_index,
+            state_store=base_deps.state_store,
+        ),
+    )
+    with pytest.raises(ToolError, match="distinct synthesizer and falsifier"):
+        await server.call_tool(
+            "meridian_run_profile",
+            {
+                "profile_id": "software_advisory",
+                "query": "MCP same family",
+                "synthesizer_model": "antigravity:gemini-3.8-flash",
+                "falsifier_model": "google:gemini-3.8-pro",
+            },
+        )
+    assert counters.get("calls", 0) == 0
+
+
+async def test_inv017_inv018_four_tier_model_overrides_and_gateway_deadlines(
+    tmp_path: Path,
+) -> None:
+    """TOML [models], CLI flags, and MCP tool args enforce 4-tier precedence and INV-003."""
+    _assert_models_toml_validation_and_unknown_profile_rejection(tmp_path)
+    await _assert_cli_and_mcp_four_tier_precedence(tmp_path)
+    await _assert_same_family_overrides_fail_closed_zero_io(tmp_path)
+
+
+_MODEL_TIER_POOL: tuple[str | None, ...] = (
+    None,
+    "google:gemini-3.8-flash",
+    "antigravity:gemini-3.8-pro",
+    "anthropic:claude-sonnet-4-6",
+    "antigravity:claude-sonnet-5-5-low",
+    "openai:gpt-5",
+)
+_TIMEOUT_TIER_POOL: tuple[int | None, ...] = (
+    None,
+    MIN_AGENT_TURN_TIMEOUT_SEC,
+    120,
+    210,
+    MAX_AGENT_TURN_TIMEOUT_SEC,
+)
+
+
+def _coalesce_optional_int(
+    tier1: int | None,
+    tier2: int | None,
+    tier3: int | None,
+    fallback: int,
+) -> int:
+    for candidate in (tier1, tier2, tier3):
+        if candidate is not None:
+            return candidate
+    return fallback
+
+
+@given(
+    global_pair=st.tuples(
+        st.sampled_from(_MODEL_TIER_POOL),
+        st.sampled_from(_MODEL_TIER_POOL),
+        st.sampled_from(_TIMEOUT_TIER_POOL),
+    ),
+    prof_pair=st.tuples(
+        st.sampled_from(_MODEL_TIER_POOL),
+        st.sampled_from(_MODEL_TIER_POOL),
+        st.sampled_from(_TIMEOUT_TIER_POOL),
+    ),
+    call_pair=st.tuples(
+        st.sampled_from(_MODEL_TIER_POOL),
+        st.sampled_from(_MODEL_TIER_POOL),
+        st.sampled_from(_TIMEOUT_TIER_POOL),
+    ),
+)
+def test_hypothesis_inv017_four_tier_precedence_and_family_gate(
+    global_pair: tuple[str | None, str | None, int | None],
+    prof_pair: tuple[str | None, str | None, int | None],
+    call_pair: tuple[str | None, str | None, int | None],
+) -> None:
+    """Property: 4-tier resolution coalesces deterministically and enforces distinct families."""
+    base = get_builtin_profile("software_advisory")
+    models_sec = ModelsTomlSection(
+        synthesizer_model=global_pair[0],
+        falsifier_model=global_pair[1],
+        agent_timeout_sec=global_pair[2],
+        profiles={
+            "software_advisory": ProfileModelOverride(
+                synthesizer_model=prof_pair[0],
+                falsifier_model=prof_pair[1],
+                agent_timeout_sec=prof_pair[2],
+            )
+        },
+    )
+    call_ov = ProfileModelOverride(
+        synthesizer_model=call_pair[0],
+        falsifier_model=call_pair[1],
+        agent_timeout_sec=call_pair[2],
+    )
+    exp_synth = call_pair[0] or prof_pair[0] or global_pair[0] or base.synthesizer_model
+    exp_fals = call_pair[1] or prof_pair[1] or global_pair[1] or base.falsifier_model
+    exp_timeout = _coalesce_optional_int(
+        call_pair[2],
+        prof_pair[2],
+        global_pair[2],
+        base.agent_timeout_sec,
+    )
+    if are_distinct_model_families(exp_synth, exp_fals):
+        resolved = resolve_profile_with_overrides(
+            base,
+            models_toml=models_sec,
+            call_override=call_ov,
+        )
+        assert resolved.synthesizer_model == exp_synth
+        assert resolved.falsifier_model == exp_fals
+        assert resolved.agent_timeout_sec == exp_timeout
+        return
+    with pytest.raises(ValueError):
+        resolve_profile_with_overrides(
+            base,
+            models_toml=models_sec,
+            call_override=call_ov,
+        )

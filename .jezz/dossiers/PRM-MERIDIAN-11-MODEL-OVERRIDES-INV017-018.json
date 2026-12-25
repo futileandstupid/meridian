@@ -1,0 +1,12 @@
+{
+  "permit_id": "PRM-MERIDIAN-11-MODEL-OVERRIDES-INV017-018",
+  "mandate_id": "MND-MERIDIAN-11-MODEL-OVERRIDES-INV017-018",
+  "head_sha": "d13832380b0ce5093253aeb5e9c4076663949c44",
+  "red_attestation_digest": "sha256:a11760616e89b55b70c6fbfc4ddd676543f7a8ce6a964e3bd2c7a7b3e5084c54",
+  "green_test_digest": "sha256:e66f3f9e827cd909a4140309d6d6f26b0d1ecbc6ac7196a861bc771137f94f82",
+  "artifact_digest": "sha256:c49f8ec48960974786ca0d2adb9b1dde192215900356bbdcbafd1dceca905f0d",
+  "dossier_relpath": ".jezz/dossiers/PRM-MERIDIAN-11-MODEL-OVERRIDES-INV017-018.json",
+  "contract_obligations_checked": 22,
+  "sealed_at_iso": "2026-12-25T15:21:12Z",
+  "receipt_seal": "sha256:e3e68335616ec001ebca4bbcd5733b25942f3e1e0cb78745d7df5e039e676744"
+}

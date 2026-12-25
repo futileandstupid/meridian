@@ -37,8 +37,8 @@
       "wall_rating": "compartment_wall",
       "module_count": 3,
       "max_modules": 35,
-      "public_symbol_count": 17,
-      "breaker_count": 14,
+      "public_symbol_count": 18,
+      "breaker_count": 15,
       "topological_rank": 3,
       "redline_status": "existing"
     },
@@ -50,8 +50,8 @@
       "wall_rating": "compartment_wall",
       "module_count": 5,
       "max_modules": 35,
-      "public_symbol_count": 25,
-      "breaker_count": 25,
+      "public_symbol_count": 28,
+      "breaker_count": 28,
       "topological_rank": 0,
       "redline_status": "existing"
     },
@@ -63,8 +63,8 @@
       "wall_rating": "compartment_wall",
       "module_count": 4,
       "max_modules": 35,
-      "public_symbol_count": 10,
-      "breaker_count": 10,
+      "public_symbol_count": 11,
+      "breaker_count": 11,
       "topological_rank": 1,
       "redline_status": "existing"
     }
@@ -582,6 +582,14 @@
       "redline_status": "existing"
     },
     {
+      "pin_id": "meridian/domain::in:resolve_effective_profile",
+      "room_id": "meridian/domain",
+      "symbol_name": "resolve_effective_profile",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
       "pin_id": "meridian/gateway::in:BedrockTomlSection",
       "room_id": "meridian/gateway",
       "symbol_name": "BedrockTomlSection",
@@ -782,9 +790,33 @@
       "redline_status": "existing"
     },
     {
+      "pin_id": "meridian/gateway::in:ModelsTomlSection",
+      "room_id": "meridian/gateway",
+      "symbol_name": "ModelsTomlSection",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
       "pin_id": "meridian/gateway::in:PocketCastsTomlSection",
       "room_id": "meridian/gateway",
       "symbol_name": "PocketCastsTomlSection",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/gateway::in:ProfileModelOverride",
+      "room_id": "meridian/gateway",
+      "symbol_name": "ProfileModelOverride",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/gateway::in:ProfileModelOverridesMap",
+      "room_id": "meridian/gateway",
+      "symbol_name": "ProfileModelOverridesMap",
       "direction": "inbound_port",
       "has_circuit_breaker": true,
       "redline_status": "existing"
@@ -870,6 +902,14 @@
       "redline_status": "existing"
     },
     {
+      "pin_id": "meridian/gateway::in:resolve_profile_with_overrides",
+      "room_id": "meridian/gateway",
+      "symbol_name": "resolve_profile_with_overrides",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
       "pin_id": "meridian/gateway::in:resolve_vertical_connectors",
       "room_id": "meridian/gateway",
       "symbol_name": "resolve_vertical_connectors",
@@ -905,6 +945,14 @@
       "pin_id": "meridian/gateway::in:write_sealed_pair_transactional",
       "room_id": "meridian/gateway",
       "symbol_name": "write_sealed_pair_transactional",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/profiles::in:BoundedProfileWallTimeoutSec",
+      "room_id": "meridian/profiles",
+      "symbol_name": "BoundedProfileWallTimeoutSec",
       "direction": "inbound_port",
       "has_circuit_breaker": true,
       "redline_status": "existing"
@@ -977,6 +1025,14 @@
       "pin_id": "meridian/profiles::in:build_profile_scoped_toolset",
       "room_id": "meridian/profiles",
       "symbol_name": "build_profile_scoped_toolset",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
+      "pin_id": "meridian/profiles::in:compute_profile_wall_timeout_sec",
+      "room_id": "meridian/profiles",
+      "symbol_name": "compute_profile_wall_timeout_sec",
       "direction": "inbound_port",
       "has_circuit_breaker": true,
       "redline_status": "existing"
@@ -1218,6 +1274,12 @@
       "guard_kind": "jezz_callable"
     },
     {
+      "breaker_id": "meridian/domain::cb:resolve_effective_profile",
+      "room_id": "meridian/domain",
+      "symbol_name": "resolve_effective_profile",
+      "guard_kind": "jezz_callable"
+    },
+    {
       "breaker_id": "meridian/gateway::cb:BedrockTomlSection",
       "room_id": "meridian/gateway",
       "symbol_name": "BedrockTomlSection",
@@ -1284,9 +1346,21 @@
       "guard_kind": "strict_schema"
     },
     {
+      "breaker_id": "meridian/gateway::cb:ModelsTomlSection",
+      "room_id": "meridian/gateway",
+      "symbol_name": "ModelsTomlSection",
+      "guard_kind": "strict_schema"
+    },
+    {
       "breaker_id": "meridian/gateway::cb:PocketCastsTomlSection",
       "room_id": "meridian/gateway",
       "symbol_name": "PocketCastsTomlSection",
+      "guard_kind": "strict_schema"
+    },
+    {
+      "breaker_id": "meridian/gateway::cb:ProfileModelOverride",
+      "room_id": "meridian/gateway",
+      "symbol_name": "ProfileModelOverride",
       "guard_kind": "strict_schema"
     },
     {
@@ -1335,6 +1409,12 @@
       "breaker_id": "meridian/gateway::cb:resolve_meridian_state_store",
       "room_id": "meridian/gateway",
       "symbol_name": "resolve_meridian_state_store",
+      "guard_kind": "jezz_callable"
+    },
+    {
+      "breaker_id": "meridian/gateway::cb:resolve_profile_with_overrides",
+      "room_id": "meridian/gateway",
+      "symbol_name": "resolve_profile_with_overrides",
       "guard_kind": "jezz_callable"
     },
     {
@@ -1389,6 +1469,12 @@
       "breaker_id": "meridian/profiles::cb:build_profile_scoped_toolset",
       "room_id": "meridian/profiles",
       "symbol_name": "build_profile_scoped_toolset",
+      "guard_kind": "jezz_callable"
+    },
+    {
+      "breaker_id": "meridian/profiles::cb:compute_profile_wall_timeout_sec",
+      "room_id": "meridian/profiles",
+      "symbol_name": "compute_profile_wall_timeout_sec",
       "guard_kind": "jezz_callable"
     },
     {
@@ -1459,8 +1545,10 @@
       "bus_id": "meridian/gateway->meridian/domain",
       "source_room": "meridian/gateway",
       "target_room": "meridian/domain",
-      "port_symbols": [],
-      "call_count": 0,
+      "port_symbols": [
+        "resolve_effective_profile"
+      ],
+      "call_count": 1,
       "has_breaker_guard": true,
       "redline_status": "existing"
     },
@@ -1475,7 +1563,7 @@
         "get_builtin_profile",
         "list_builtin_profiles"
       ],
-      "call_count": 10,
+      "call_count": 11,
       "has_breaker_guard": true,
       "redline_status": "existing"
     },
@@ -1700,5 +1788,5 @@
   ],
   "invariant_pins": [],
   "redlines": [],
-  "netlist_digest": "sha256:cde7b9b095dd30329d14261bfaa6493e9a05a08aa4839638361b6eaaabc5729e"
+  "netlist_digest": "sha256:9e8ae91d372cfa8948a299b5276315e117006b089cc6d2de5b769f9323912bb5"
 }
