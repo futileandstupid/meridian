@@ -1,6 +1,6 @@
 # `meridian` — Domain Research Agent Profiles & Vertical Connectors
 
-`futileandstupid/meridian` implements **Stage 5** parameterized domain-specific research agent profiles, least-privilege Monty/MCP capability binding, and on-demand read-only vertical connectors (`RSS/Atom/JSONFeed` and `PocketCasts`), governed by **Jezz Software Building Code (`JBC` Edition 1.3)** and **Permit-and-Contract Engineering (`PCE`)**, pinned downward to `jezz@v0.9.3`, `bedrock@v0.1.0`, `alloy@v0.1.0`, `augur@v0.1.0`, and `conduit@v0.1.0`.
+`futileandstupid/meridian` implements **Stage 5** parameterized domain-specific research agent profiles, least-privilege Monty/MCP capability binding, and on-demand read-only vertical connectors (`RSS/Atom/JSONFeed` and `PocketCasts`), governed by **Jezz Software Building Code (`JBC` Edition 1.3)** and **Permit-and-Contract Engineering (`PCE`)**, pinned downward to `jezz@v0.9.3`, `bedrock@v0.1.1`, `alloy@v0.2.0`, `augur@v0.2.1`, and `conduit@v0.2.1`.
 
 ## Architecture (`src/meridian/`)
 

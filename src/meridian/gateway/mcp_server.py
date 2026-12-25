@@ -78,7 +78,7 @@ type ConnectorSeq = Annotated[Sequence[GuardedConnector], Field(max_length=32)]
 type GuardedSearchPort = Annotated[SearchProviderPort, InstanceGuard(SearchProviderPort)]
 
 DEFAULT_CONNECTORS_TOML_REL: Final[str] = ".meridian/connectors.toml"
-_SERVER_VERSION: Final[str] = "0.2.0"
+_SERVER_VERSION: Final[str] = "0.2.1"
 _MCP_HANDLER_TIMEOUT_SEC: Final[float] = 120.0
 _INSTRUCTIONS: Final[str] = (
     "Meridian Domain Research Profiles & Vertical Connector Hub. Exposes least-privilege "
