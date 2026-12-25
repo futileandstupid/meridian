@@ -1,15 +1,18 @@
 """Workspace-contained stdio MCP server wiring vertical connectors and profile tools (INV-008)."""
 
 import asyncio
+import inspect
 import tomllib
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Annotated, Final
+from types import MappingProxyType
+from typing import Annotated, ClassVar, Final
 
 from alloy.domain import ValidatedCoreEnvelope
 from augur.connectors import CapacitiesConnectorConfig
 from augur.domain import (
+    BoundedAgentTurnTimeoutSec,
     BoundedIngestBatchLimit,
     ConnectorCapabilitySpec,
     ConnectorPort,
@@ -38,7 +41,7 @@ from jezz.secrets import GuardedSecretProvider
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
-from pydantic import AliasChoices, BaseModel, Field
+from pydantic import AfterValidator, AliasChoices, BaseModel, Field
 
 from meridian.connectors import (
     FeedConnectorConfig,
@@ -53,6 +56,7 @@ from meridian.domain import (
     BoundedHttpTimeoutSec,
     DomainProfileRunResult,
     DomainResearchProfile,
+    resolve_effective_profile,
 )
 from meridian.gateway.bedrock_runtime import (
     BedrockTomlSection,
@@ -78,8 +82,8 @@ type ConnectorSeq = Annotated[Sequence[GuardedConnector], Field(max_length=32)]
 type GuardedSearchPort = Annotated[SearchProviderPort, InstanceGuard(SearchProviderPort)]
 
 DEFAULT_CONNECTORS_TOML_REL: Final[str] = ".meridian/connectors.toml"
-_SERVER_VERSION: Final[str] = "0.2.1"
-_MCP_HANDLER_TIMEOUT_SEC: Final[float] = 120.0
+_SERVER_VERSION: Final[str] = "0.2.2"
+_MCP_HANDLER_TIMEOUT_SEC: Final[float] = 600.0
 _INSTRUCTIONS: Final[str] = (
     "Meridian Domain Research Profiles & Vertical Connector Hub. Exposes least-privilege "
     "domain research profiles (software_advisory, personal_synthesis, media_feeds) and "
@@ -134,6 +138,58 @@ class PocketCastsTomlSection(BaseModel):
     base_backoff_ms: NonNegativeInt = 250
 
 
+class ProfileModelOverride(BaseModel):
+    """Optional per-tier synthesizer, falsifier, and agent-turn timeout overrides (INV-017)."""
+
+    model_config = STRICT_FROZEN_CONFIG
+
+    synthesizer_model: IdentifierStr | None = None
+    falsifier_model: IdentifierStr | None = None
+    agent_timeout_sec: BoundedAgentTurnTimeoutSec | None = None
+
+
+def _freeze_profile_override_map(
+    entries: Mapping[IdentifierStr, ProfileModelOverride],
+) -> Mapping[IdentifierStr, ProfileModelOverride]:
+    known_ids = {profile.profile_id for profile in list_builtin_profiles()}
+    frozen: dict[IdentifierStr, ProfileModelOverride] = {}
+    for raw_key, override in entries.items():
+        if raw_key not in known_ids:
+            available = ", ".join(sorted(known_ids))
+            msg = (
+                f"Unknown profile_id '{raw_key}' in [models.profiles]; "
+                f"available profiles: {available} (INV-017)."
+            )
+            raise ValueError(msg)
+        frozen[raw_key] = override
+    return MappingProxyType(frozen)
+
+
+type ProfileModelOverridesMap = Annotated[
+    Mapping[IdentifierStr, ProfileModelOverride],
+    Field(max_length=32),
+    AfterValidator(_freeze_profile_override_map),
+]
+
+
+def _empty_profile_overrides() -> Mapping[IdentifierStr, ProfileModelOverride]:
+    return MappingProxyType({})
+
+
+class ModelsTomlSection(BaseModel):
+    """TOML configuration section for ``[models]`` and ``[models.profiles.<id>]`` (INV-017)."""
+
+    model_config = STRICT_FROZEN_CONFIG
+
+    synthesizer_model: IdentifierStr | None = None
+    falsifier_model: IdentifierStr | None = None
+    agent_timeout_sec: BoundedAgentTurnTimeoutSec | None = None
+    profiles: ProfileModelOverridesMap = Field(
+        default_factory=_empty_profile_overrides,
+        max_length=32,
+    )
+
+
 class MeridianConnectorsToml(BaseModel):
     """Workspace-contained ``.meridian/connectors.toml`` schema."""
 
@@ -143,6 +199,7 @@ class MeridianConnectorsToml(BaseModel):
     feeds: FeedsTomlSection = Field(default_factory=FeedsTomlSection)
     pocketcasts: PocketCastsTomlSection = Field(default_factory=PocketCastsTomlSection)
     capacities: CapacitiesTomlSection = Field(default_factory=CapacitiesTomlSection)
+    models: ModelsTomlSection = Field(default_factory=ModelsTomlSection)
 
 
 class MeridianMcpDependencies(BaseModel):
@@ -364,14 +421,64 @@ def _build_mcp_profile_deps(
     )
 
 
+def _coalesce_tier_value[ValueT](
+    call_val: ValueT | None,
+    profile_toml_val: ValueT | None,
+    global_toml_val: ValueT | None,
+) -> ValueT | None:
+    if call_val is not None:
+        return call_val
+    if profile_toml_val is not None:
+        return profile_toml_val
+    return global_toml_val
+
+
+@jezz_callable
+def resolve_profile_with_overrides(
+    base_profile: DomainResearchProfile,
+    *,
+    models_toml: ModelsTomlSection | None = None,
+    call_override: ProfileModelOverride | None = None,
+) -> DomainResearchProfile:
+    """Resolve 4-tier (call > [models.profiles.<id>] > [models] > built-in) overrides (INV-017)."""
+    active_models = models_toml if models_toml is not None else ModelsTomlSection()
+    active_call = call_override if call_override is not None else ProfileModelOverride()
+    per_profile = active_models.profiles.get(base_profile.profile_id)
+    prof_ov = per_profile if per_profile is not None else ProfileModelOverride()
+    return resolve_effective_profile(
+        base_profile,
+        synthesizer_model=_coalesce_tier_value(
+            active_call.synthesizer_model,
+            prof_ov.synthesizer_model,
+            active_models.synthesizer_model,
+        ),
+        falsifier_model=_coalesce_tier_value(
+            active_call.falsifier_model,
+            prof_ov.falsifier_model,
+            active_models.falsifier_model,
+        ),
+        agent_timeout_sec=_coalesce_tier_value(
+            active_call.agent_timeout_sec,
+            prof_ov.agent_timeout_sec,
+            active_models.agent_timeout_sec,
+        ),
+    )
+
+
 async def _execute_mcp_profile_tool(
     ctx: _McpRuntimeCtx,
     profile_id: str,
     request: ProfileExecutionRequest,
+    call_override: ProfileModelOverride | None = None,
 ) -> DomainProfileRunResult:
     try:
-        profile = get_builtin_profile(profile_id)
+        base_profile = get_builtin_profile(profile_id)
         toml_cfg = load_contained_connectors_toml(ctx.anchor, ctx.config_rel)
+        effective_profile = resolve_profile_with_overrides(
+            base_profile,
+            models_toml=toml_cfg.models,
+            call_override=call_override,
+        )
         deps = _build_mcp_profile_deps(ctx, toml_cfg)
         active_req = (
             request.model_copy(update={"capacities_mode": toml_cfg.capacities.default_mode})
@@ -380,13 +487,16 @@ async def _execute_mcp_profile_tool(
             else request
         )
         return await asyncio.wait_for(
-            execute_domain_profile(profile, active_req, deps=deps),
+            execute_domain_profile(effective_profile, active_req, deps=deps),
             timeout=_MCP_HANDLER_TIMEOUT_SEC,
         )
     except ToolError:
         raise
     except TimeoutError as exc:
-        msg = f"Meridian MCP profile tool '{profile_id}' timed out after 120.0s."
+        msg = (
+            f"Meridian MCP profile tool '{profile_id}' timed out after "
+            f"{_MCP_HANDLER_TIMEOUT_SEC:.1f}s."
+        )
         raise ToolError(msg) from exc
     except Exception as exc:
         detail = str(exc).strip() or type(exc).__name__
@@ -411,7 +521,10 @@ async def _execute_mcp_vertical_ingest(
     except ToolError:
         raise
     except TimeoutError as exc:
-        msg = f"Meridian MCP vertical ingest '{connector_id}' timed out after 120.0s."
+        msg = (
+            f"Meridian MCP vertical ingest '{connector_id}' timed out after "
+            f"{_MCP_HANDLER_TIMEOUT_SEC:.1f}s."
+        )
         raise ToolError(msg) from exc
     except Exception as exc:
         detail = str(exc).strip() or type(exc).__name__
@@ -421,6 +534,103 @@ async def _execute_mcp_vertical_ingest(
         envelopes_ingested=len(envelopes),
         envelopes=envelopes,
     )
+
+
+class _McpRunProfileOptions(BaseModel):
+    """Validated optional parameters for MCP tool ``meridian_run_profile``."""
+
+    model_config = STRICT_FROZEN_CONFIG
+
+    dossier_id: IdentifierStr = "meridian-mcp-01"
+    publish_capacities: bool = False
+    apply_capacities_write: bool = False
+    synthesizer_model: IdentifierStr | None = None
+    falsifier_model: IdentifierStr | None = None
+    agent_timeout_sec: BoundedAgentTurnTimeoutSec | None = None
+
+
+_RUN_PROFILE_TOOL_SIGNATURE: Final[inspect.Signature] = inspect.Signature(
+    parameters=(
+        inspect.Parameter(
+            "profile_id",
+            inspect.Parameter.POSITIONAL_OR_KEYWORD,
+            annotation=IdentifierStr,
+        ),
+        inspect.Parameter(
+            "query",
+            inspect.Parameter.POSITIONAL_OR_KEYWORD,
+            annotation=ShortText,
+        ),
+        inspect.Parameter(
+            "dossier_id",
+            inspect.Parameter.POSITIONAL_OR_KEYWORD,
+            default="meridian-mcp-01",
+            annotation=IdentifierStr,
+        ),
+        inspect.Parameter(
+            "publish_capacities",
+            inspect.Parameter.POSITIONAL_OR_KEYWORD,
+            default=False,
+            annotation=bool,
+        ),
+        inspect.Parameter(
+            "apply_capacities_write",
+            inspect.Parameter.POSITIONAL_OR_KEYWORD,
+            default=False,
+            annotation=bool,
+        ),
+        inspect.Parameter(
+            "synthesizer_model",
+            inspect.Parameter.POSITIONAL_OR_KEYWORD,
+            default=None,
+            annotation=IdentifierStr | None,
+        ),
+        inspect.Parameter(
+            "falsifier_model",
+            inspect.Parameter.POSITIONAL_OR_KEYWORD,
+            default=None,
+            annotation=IdentifierStr | None,
+        ),
+        inspect.Parameter(
+            "agent_timeout_sec",
+            inspect.Parameter.POSITIONAL_OR_KEYWORD,
+            default=None,
+            annotation=BoundedAgentTurnTimeoutSec | None,
+        ),
+    ),
+    return_annotation=DomainProfileRunResult,
+)
+
+
+class _McpRunProfileHandler:
+    """Callable MCP tool handler exposing ``meridian_run_profile`` parameters within JBC arity."""
+
+    __signature__: ClassVar[inspect.Signature] = _RUN_PROFILE_TOOL_SIGNATURE
+    __name__: ClassVar[str] = "meridian_run_profile"
+
+    def __init__(self, ctx: _McpRuntimeCtx) -> None:
+        self._ctx: _McpRuntimeCtx = ctx
+
+    async def __call__(
+        self,
+        profile_id: IdentifierStr,
+        query: ShortText,
+        **raw_options: object,
+    ) -> DomainProfileRunResult:
+        opts = _McpRunProfileOptions.model_validate(raw_options)
+        allow_apply = opts.apply_capacities_write and self._ctx.effective_rank >= 1
+        req = ProfileExecutionRequest(
+            query=query,
+            dossier_id=opts.dossier_id,
+            publish_to_capacities=opts.publish_capacities,
+            apply_capacities_write=allow_apply,
+        )
+        call_override = ProfileModelOverride(
+            synthesizer_model=opts.synthesizer_model,
+            falsifier_model=opts.falsifier_model,
+            agent_timeout_sec=opts.agent_timeout_sec,
+        )
+        return await _execute_mcp_profile_tool(self._ctx, profile_id, req, call_override)
 
 
 def _register_meridian_core_tools(
@@ -441,22 +651,6 @@ def _register_meridian_core_tools(
             effective_ceiling_rank=ctx.effective_rank,
             admitted_capabilities=ctx.admitted_specs,
         )
-
-    async def _run_profile_tool(
-        profile_id: IdentifierStr,
-        query: ShortText,
-        dossier_id: IdentifierStr = "meridian-mcp-01",
-        publish_capacities: bool = False,
-        apply_capacities_write: bool = False,
-    ) -> DomainProfileRunResult:
-        allow_apply = apply_capacities_write and ctx.effective_rank >= 1
-        req = ProfileExecutionRequest(
-            query=query,
-            dossier_id=dossier_id,
-            publish_to_capacities=publish_capacities,
-            apply_capacities_write=allow_apply,
-        )
-        return await _execute_mcp_profile_tool(ctx, profile_id, req)
 
     async def _ingest_vertical_tool(
         connector_id: IdentifierStr,
@@ -481,7 +675,7 @@ def _register_meridian_core_tools(
         structured_output=True,
     )
     server.add_tool(
-        _run_profile_tool,
+        _McpRunProfileHandler(ctx),
         name="meridian_run_profile",
         title="Execute Meridian Domain Research Profile",
         description="Run least-privilege domain research archiving blobs/passages to bedrock.",

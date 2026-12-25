@@ -9,7 +9,7 @@
     "detected_languages": [
       "python"
     ],
-    "existing_prod_modules": 15,
+    "existing_prod_modules": 16,
     "declared_dependencies": [
       "alloy",
       "augur",
@@ -32,7 +32,7 @@
     "missing_binaries": [],
     "verified_packages": [],
     "missing_packages": [],
-    "evidence_digest": "sha256:4be3d205145358751d0b8aa173fd317035a41d742dd5bceb94ea48d559f0f52f"
+    "evidence_digest": "sha256:6ad97c4e146e39c7debba50ee3fb4e0fe04addac54406550fc3de2720255f24f"
   },
   "detected_triggers": [
     "constrained_domain",
@@ -56,9 +56,9 @@
     },
     {
       "axis": "scope_and_exclusions",
-      "summary": "Sequential mandate slices (domain, connectors, profiles, gateway, defense-in-depth hardening, and v0.2.0 AWS bedrock runtime and Capacities OpenAPI v2 wiring) inside src/meridian/.",
+      "summary": "Sequential mandate slices (domain, connectors, profiles, gateway, defense-in-depth hardening, v0.2.0 AWS bedrock runtime and Capacities OpenAPI v2 wiring, and v0.2.2 layered [models] overrides and agent-turn timeout alignment) inside src/meridian/.",
       "decided_constraints": [
-        "Sequential mandate slices (domain, connectors, profiles, gateway, defense-in-depth hardening, and v0.2.0 AWS bedrock runtime and Capacities OpenAPI v2 wiring) inside src/meridian/."
+        "Sequential mandate slices (domain, connectors, profiles, gateway, defense-in-depth hardening, v0.2.0 AWS bedrock runtime and Capacities OpenAPI v2 wiring, and v0.2.2 layered [models] overrides and agent-turn timeout alignment) inside src/meridian/."
       ]
     }
   ],
@@ -431,6 +431,97 @@
         "Mutating upstream augur research kernel or bedrock persistence port protocols."
       ],
       "open_ambiguities": []
+    },
+    {
+      "mandate_id": "MND-MERIDIAN-11-MODEL-OVERRIDES-INV017-018",
+      "title": "Slice 7 — Layered [models] TOML, CLI, and MCP Model Overrides and Agent-Turn Timeout Alignment",
+      "objective": "Extend MeridianConnectorsToml with frozen [models] and [models.profiles.<profile_id>] overrides, add per-call synthesizer, falsifier, and agent-timeout overrides across meridian run-profile and meridian_run_profile under 4-tier precedence re-validated via resolve_effective_profile (INV-003), and propagate BoundedAgentTurnTimeoutSec into ResearchRunConfig with 600.0s outer deadline alignment across runner, CLI, and stdio MCP.",
+      "invariants": [
+        {
+          "invariant_id": "INV-017",
+          "statement": "MeridianConnectorsToml ([models] and [models.profiles.<profile_id>]), meridian run-profile CLI flags, and MCP tool meridian_run_profile resolve effective (synthesizer_model, falsifier_model, agent_timeout_sec) in strict 4-tier order (per-call > per-profile TOML > top-level [models] > built-in defaults), rejecting unknown profile_id keys and re-validating every resolved pair through resolve_effective_profile so same-family overrides fail closed prior to any network or LLM call.",
+          "verification_symbol": "meridian.domain.schemas.resolve_effective_profile"
+        },
+        {
+          "invariant_id": "INV-018",
+          "statement": "DomainResearchProfile carries agent_timeout_sec (BoundedAgentTurnTimeoutSec = 120) while keeping HTTP timeout_sec clamped to [1, 30]s, and execute_domain_profile forwards agent_timeout_sec into ResearchRunConfig while aligning outer deadlines with 600.0s CLI and stdio MCP ceilings.",
+          "verification_symbol": "meridian.profiles.runner.compute_profile_wall_timeout_sec"
+        }
+      ],
+      "write_scopes": [
+        {
+          "scope_id": "scope_meridian_domain_v022",
+          "owned_files": [
+            "src/meridian/domain/__init__.py",
+            "src/meridian/domain/schemas.py"
+          ],
+          "contract_symbols": [
+            "meridian.domain.schemas.DomainResearchProfile",
+            "meridian.domain.schemas.resolve_effective_profile"
+          ],
+          "depends_on": []
+        },
+        {
+          "scope_id": "scope_meridian_profiles_v022",
+          "owned_files": [
+            "src/meridian/profiles/__init__.py",
+            "src/meridian/profiles/catalog.py",
+            "src/meridian/profiles/runner.py"
+          ],
+          "contract_symbols": [
+            "meridian.profiles.runner.compute_profile_wall_timeout_sec",
+            "meridian.profiles.runner.execute_domain_profile"
+          ],
+          "depends_on": [
+            "scope_meridian_domain_v022"
+          ]
+        },
+        {
+          "scope_id": "scope_meridian_gateway_v022",
+          "owned_files": [
+            "pyproject.toml",
+            "src/meridian/gateway/__init__.py",
+            "src/meridian/gateway/cli.py",
+            "src/meridian/gateway/mcp_server.py"
+          ],
+          "contract_symbols": [
+            "meridian.gateway.mcp_server.ProfileModelOverride",
+            "meridian.gateway.mcp_server.ModelsTomlSection",
+            "meridian.gateway.mcp_server.MeridianConnectorsToml",
+            "meridian.gateway.mcp_server.resolve_profile_with_overrides",
+            "meridian.gateway.mcp_server.build_meridian_mcp_server",
+            "meridian.gateway.cli.run_meridian_cli"
+          ],
+          "depends_on": [
+            "scope_meridian_domain_v022",
+            "scope_meridian_profiles_v022"
+          ]
+        },
+        {
+          "scope_id": "scope_v022_tests",
+          "owned_files": [
+            "tests/test_domain_profiles_and_schemas.py",
+            "tests/test_gateway_cli_and_mcp.py",
+            "tests/test_profiles_and_runner.py"
+          ],
+          "contract_symbols": [
+            "test_inv017_inv018_resolve_effective_profile_and_agent_timeout_bounds",
+            "test_inv018_runner_forwards_agent_timeout_and_aligns_outer_deadline",
+            "test_inv017_inv018_four_tier_model_overrides_and_gateway_deadlines"
+          ],
+          "depends_on": [
+            "scope_meridian_domain_v022",
+            "scope_meridian_gateway_v022",
+            "scope_meridian_profiles_v022"
+          ]
+        }
+      ],
+      "required_dependencies": [],
+      "consultation_targets": [],
+      "out_of_scope": [
+        "Mutating upstream augur research kernel or bedrock persistence port protocols."
+      ],
+      "open_ambiguities": []
     }
   ],
   "mandate_dependencies": [],
@@ -438,14 +529,14 @@
     {
       "mandate_id": "MND-MERIDIAN-01-DOMAIN",
       "disposition": "in_package",
-      "existing_prod_modules": 15,
-      "projected_package_modules": 15,
+      "existing_prod_modules": 16,
+      "projected_package_modules": 16,
       "max_package_modules": 100,
       "exceeds_package_ceiling": false,
       "projected_compartment_modules": 3,
       "max_compartment_modules": 35,
       "exceeds_compartment_ceiling": false,
-      "inbound_core_importers": 6,
+      "inbound_core_importers": 7,
       "is_zero_fan_in_satellite": false,
       "public_api_sufficient": false,
       "net_new_runtime_deps": [],
@@ -466,14 +557,14 @@
     {
       "mandate_id": "MND-MERIDIAN-02-CONNECTORS",
       "disposition": "in_package",
-      "existing_prod_modules": 15,
-      "projected_package_modules": 15,
+      "existing_prod_modules": 16,
+      "projected_package_modules": 16,
       "max_package_modules": 100,
       "exceeds_package_ceiling": false,
       "projected_compartment_modules": 3,
       "max_compartment_modules": 35,
       "exceeds_compartment_ceiling": false,
-      "inbound_core_importers": 3,
+      "inbound_core_importers": 4,
       "is_zero_fan_in_satellite": false,
       "public_api_sufficient": false,
       "net_new_runtime_deps": [],
@@ -494,8 +585,8 @@
     {
       "mandate_id": "MND-MERIDIAN-03-PROFILES",
       "disposition": "in_package",
-      "existing_prod_modules": 15,
-      "projected_package_modules": 15,
+      "existing_prod_modules": 16,
+      "projected_package_modules": 16,
       "max_package_modules": 100,
       "exceeds_package_ceiling": false,
       "projected_compartment_modules": 4,
@@ -522,11 +613,11 @@
     {
       "mandate_id": "MND-MERIDIAN-04-GATEWAY",
       "disposition": "in_package",
-      "existing_prod_modules": 15,
-      "projected_package_modules": 15,
+      "existing_prod_modules": 16,
+      "projected_package_modules": 16,
       "max_package_modules": 100,
       "exceeds_package_ceiling": false,
-      "projected_compartment_modules": 4,
+      "projected_compartment_modules": 5,
       "max_compartment_modules": 35,
       "exceeds_compartment_ceiling": false,
       "inbound_core_importers": 0,
@@ -550,14 +641,14 @@
     {
       "mandate_id": "MND-MERIDIAN-09-HARDENING-INV013-014",
       "disposition": "in_package",
-      "existing_prod_modules": 15,
-      "projected_package_modules": 15,
+      "existing_prod_modules": 16,
+      "projected_package_modules": 16,
       "max_package_modules": 100,
       "exceeds_package_ceiling": false,
-      "projected_compartment_modules": 4,
+      "projected_compartment_modules": 5,
       "max_compartment_modules": 35,
       "exceeds_compartment_ceiling": false,
-      "inbound_core_importers": 5,
+      "inbound_core_importers": 6,
       "is_zero_fan_in_satellite": false,
       "public_api_sufficient": false,
       "net_new_runtime_deps": [],
@@ -578,7 +669,7 @@
     {
       "mandate_id": "MND-MERIDIAN-10-V020-RUNTIME-INV015-016",
       "disposition": "in_package",
-      "existing_prod_modules": 15,
+      "existing_prod_modules": 16,
       "projected_package_modules": 16,
       "max_package_modules": 100,
       "exceeds_package_ceiling": false,
@@ -602,7 +693,35 @@
       ],
       "escalated_triggers": [],
       "rationale": "Mandate fits within JBC-COG-006 floorplate ceilings without uncontained satellite shear."
+    },
+    {
+      "mandate_id": "MND-MERIDIAN-11-MODEL-OVERRIDES-INV017-018",
+      "disposition": "in_package",
+      "existing_prod_modules": 16,
+      "projected_package_modules": 16,
+      "max_package_modules": 100,
+      "exceeds_package_ceiling": false,
+      "projected_compartment_modules": 5,
+      "max_compartment_modules": 35,
+      "exceeds_compartment_ceiling": false,
+      "inbound_core_importers": 9,
+      "is_zero_fan_in_satellite": false,
+      "public_api_sufficient": false,
+      "net_new_runtime_deps": [],
+      "baseline_triggers": [
+        "constrained_domain",
+        "external_boundary",
+        "universal"
+      ],
+      "mandate_triggers": [
+        "constrained_domain",
+        "external_boundary",
+        "universal",
+        "verification_suite"
+      ],
+      "escalated_triggers": [],
+      "rationale": "Mandate fits within JBC-COG-006 floorplate ceilings without uncontained satellite shear."
     }
   ],
-  "charter_seal": "sha256:41808d73638c894f3975a3d0483569e5aca35763713e3604f68554932173d561"
+  "charter_seal": "sha256:d886bd954949da8e19e26dce4e66861f9e29b7f78156437c357e1c18da00684f"
 }

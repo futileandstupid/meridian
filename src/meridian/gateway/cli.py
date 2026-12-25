@@ -45,8 +45,10 @@ from meridian.gateway.mcp_server import (
     McpProfilesCatalogReport,
     MeridianConnectorsToml,
     MeridianMcpDependencies,
+    ProfileModelOverride,
     build_meridian_mcp_server,
     load_contained_connectors_toml,
+    resolve_profile_with_overrides,
     resolve_vertical_connectors,
 )
 from meridian.gateway.sealer import GuardedGateRunner, seal_meridian_workspace
@@ -61,11 +63,11 @@ from meridian.profiles import (
 type CliExitCode = Annotated[int, Field(ge=0, le=2)]
 type GuardedStream = Annotated[io.TextIOBase, InstanceGuard(io.TextIOBase)]
 type CliArgvSeq = Annotated[Sequence[str], Field(max_length=64)]
-type BoundedCliTimeoutSec = Annotated[FiniteFloat, Field(gt=0.0, le=120.0)]
+type BoundedCliTimeoutSec = Annotated[FiniteFloat, Field(gt=0.0, le=600.0)]
 type McpRunnerFn = Callable[[MCPServer[object]], None]
 type GuardedMcpRunner = Annotated[McpRunnerFn, InstanceGuard(Callable)]
 
-_CLI_CORO_TIMEOUT_SEC: Final[float] = 120.0
+_CLI_CORO_TIMEOUT_SEC: Final[float] = 600.0
 
 
 class MeridianCliDependencies(BaseModel):
@@ -168,6 +170,9 @@ def _add_profile_and_ingest_parsers(
     )
     p_run.add_argument("--capacities-structure-id", dest="capacities_structure_id", default=None)
     p_run.add_argument("--capacities-api-version", dest="capacities_api_version", default=None)
+    p_run.add_argument("--synthesizer-model", dest="synthesizer_model", default=None)
+    p_run.add_argument("--falsifier-model", dest="falsifier_model", default=None)
+    p_run.add_argument("--agent-timeout-sec", dest="agent_timeout_sec", type=int, default=None)
 
     p_ing = sub.add_parser(
         "ingest-vertical",
@@ -312,19 +317,35 @@ def _build_cli_profile_request(
     )
 
 
+def _build_cli_model_override(args: argparse.Namespace) -> ProfileModelOverride:
+    synth = str(args.synthesizer_model) if args.synthesizer_model is not None else None
+    fals = str(args.falsifier_model) if args.falsifier_model is not None else None
+    agent_timeout = int(args.agent_timeout_sec) if args.agent_timeout_sec is not None else None
+    return ProfileModelOverride(
+        synthesizer_model=synth,
+        falsifier_model=fals,
+        agent_timeout_sec=agent_timeout,
+    )
+
+
 def _handle_run_profile(
     args: argparse.Namespace,
     root: Path,
     deps: MeridianCliDependencies | None,
     stdout: io.TextIOBase,
 ) -> int:
-    profile = get_builtin_profile(str(args.profile_id))
+    base_profile = get_builtin_profile(str(args.profile_id))
     cfg_rel = str(args.config_path) if args.config_path is not None else None
     toml_cfg = load_contained_connectors_toml(root, cfg_rel)
+    effective_profile = resolve_profile_with_overrides(
+        base_profile,
+        models_toml=toml_cfg.models,
+        call_override=_build_cli_model_override(args),
+    )
     exec_deps = _build_cli_profile_deps(args, root, toml_cfg, deps)
     req = _build_cli_profile_request(args, toml_cfg.capacities)
     result = _run_coro_sync(
-        execute_domain_profile(profile, req, deps=exec_deps),
+        execute_domain_profile(effective_profile, req, deps=exec_deps),
         timeout_sec=_resolve_coro_timeout(deps),
     )
     _emit(stdout, result.model_dump_json(indent=2))

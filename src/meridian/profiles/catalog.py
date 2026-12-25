@@ -40,6 +40,7 @@ SOFTWARE_ADVISORY_PROFILE: Final[DomainResearchProfile] = DomainResearchProfile(
     corpus_namespace="meridian_software_advisory",
     max_sources=5,
     timeout_sec=30,
+    agent_timeout_sec=120,
     default_capacities_mode=CapacitiesDraftMode.DAILY_NOTE_APPEND,
     rubric_criteria=(
         DomainRubricCriterion(
@@ -84,6 +85,7 @@ PERSONAL_SYNTHESIS_PROFILE: Final[DomainResearchProfile] = DomainResearchProfile
     corpus_namespace="meridian_personal_synthesis",
     max_sources=5,
     timeout_sec=30,
+    agent_timeout_sec=120,
     default_capacities_mode=CapacitiesDraftMode.DAILY_NOTE_APPEND,
     rubric_criteria=(
         DomainRubricCriterion(
@@ -126,6 +128,7 @@ MEDIA_FEEDS_PROFILE: Final[DomainResearchProfile] = DomainResearchProfile(
     corpus_namespace="meridian_media_feeds",
     max_sources=5,
     timeout_sec=30,
+    agent_timeout_sec=120,
     default_capacities_mode=CapacitiesDraftMode.DAILY_NOTE_APPEND,
     rubric_criteria=(
         DomainRubricCriterion(

@@ -63,6 +63,16 @@
         "invariant_id": "INV-016",
         "statement": "Built-in profiles default default_capacities_mode to DAILY_NOTE_APPEND and admit capacities_list_structures alongside capacities_list_spaces, while CapacitiesTomlSection, meridian run-profile, and MCP profile execution propagate api_version, default_mode, and optional structure_id into CapacitiesConnectorConfig and publish_dossier_to_capacities preserving dry-run default unless --apply is passed.",
         "verification_symbol": "meridian.profiles.catalog.list_builtin_profiles"
+      },
+      {
+        "invariant_id": "INV-017",
+        "statement": "MeridianConnectorsToml ([models] and [models.profiles.<profile_id>]), meridian run-profile CLI flags, and MCP tool meridian_run_profile resolve effective (synthesizer_model, falsifier_model, agent_timeout_sec) in strict 4-tier order (per-call > per-profile TOML > top-level [models] > built-in defaults), rejecting unknown profile_id keys and re-validating every resolved pair through resolve_effective_profile so same-family overrides fail closed prior to any network or LLM call.",
+        "verification_symbol": "meridian.domain.schemas.resolve_effective_profile"
+      },
+      {
+        "invariant_id": "INV-018",
+        "statement": "DomainResearchProfile carries agent_timeout_sec (BoundedAgentTurnTimeoutSec = 120) while keeping HTTP timeout_sec clamped to [1, 30]s, and execute_domain_profile forwards agent_timeout_sec into ResearchRunConfig while aligning outer deadlines with 600.0s CLI and stdio MCP ceilings.",
+        "verification_symbol": "meridian.profiles.runner.compute_profile_wall_timeout_sec"
       }
     ],
     "write_scopes": [
@@ -85,7 +95,8 @@
           "meridian.domain.schemas.DomainResearchProfile",
           "meridian.domain.schemas.DomainProfileRunResult",
           "test_admits_profile_capability_rank_requires_allowlist_and_ceiling",
-          "test_domain_research_profile_invariants_and_typed_outputs"
+          "test_domain_research_profile_invariants_and_typed_outputs",
+          "meridian.domain.schemas.resolve_effective_profile"
         ],
         "depends_on": []
       },
@@ -119,7 +130,8 @@
           "meridian.profiles.binder.bind_profile_capabilities",
           "meridian.profiles.catalog.list_builtin_profiles",
           "meridian.profiles.runner.execute_domain_profile",
-          "test_least_privilege_binding_and_three_builtin_profiles"
+          "test_least_privilege_binding_and_three_builtin_profiles",
+          "meridian.profiles.runner.compute_profile_wall_timeout_sec"
         ],
         "depends_on": [
           "scope_meridian_connectors",
@@ -141,7 +153,11 @@
           "meridian.gateway.mcp_server.build_meridian_mcp_server",
           "meridian.gateway.sealer.seal_meridian_workspace",
           "test_meridian_cli_dry_run_and_mcp_connector_wiring",
-          "meridian.gateway.bedrock_runtime.resolve_meridian_bedrock_ports"
+          "meridian.gateway.bedrock_runtime.resolve_meridian_bedrock_ports",
+          "meridian.gateway.mcp_server.ProfileModelOverride",
+          "meridian.gateway.mcp_server.ModelsTomlSection",
+          "meridian.gateway.mcp_server.MeridianConnectorsToml",
+          "meridian.gateway.mcp_server.resolve_profile_with_overrides"
         ],
         "depends_on": [
           "scope_meridian_connectors",
@@ -158,45 +174,45 @@
   "permit": {
     "permit_id": "PERMIT-MERIDIAN-V010",
     "active_triggers": [
-      "universal",
-      "sensitive_context",
-      "external_boundary",
       "constrained_domain",
-      "verification_suite"
+      "external_boundary",
+      "verification_suite",
+      "sensitive_context",
+      "universal"
     ],
     "bound_code_ids": [
-      "JBC-FLT-005",
-      "JBC-COG-002",
-      "JBC-COG-004",
-      "JBC-DBC-002",
-      "JBC-FLT-001",
-      "JBC-DBC-003",
-      "JBC-SEC-004",
       "JBC-OBS-001",
+      "JBC-SEC-004",
       "JBC-VRF-005",
-      "JBC-COG-003",
-      "JBC-FLT-006",
-      "JBC-COG-005",
+      "JBC-SEC-003",
       "JBC-FLT-004",
+      "JBC-COG-005",
+      "JBC-DBC-004",
+      "JBC-COG-004",
       "JBC-VRF-002",
+      "JBC-DBC-001",
+      "JBC-VRF-003",
+      "JBC-FLT-005",
+      "JBC-SEC-006",
+      "JBC-VRF-006",
+      "JBC-COG-003",
+      "JBC-VRF-004",
+      "JBC-COG-002",
+      "JBC-SEC-002",
+      "JBC-COG-006",
       "JBC-SEC-001",
       "JBC-OBS-002",
-      "JBC-SEC-005",
-      "JBC-VRF-006",
-      "JBC-DBC-004",
-      "JBC-SEC-006",
-      "JBC-VRF-003",
-      "JBC-COG-006",
-      "JBC-DBC-001",
-      "JBC-DBC-005",
-      "JBC-SEC-002",
-      "JBC-SEC-003",
-      "JBC-OBS-003",
-      "JBC-COG-001",
-      "JBC-VRF-004",
-      "JBC-FLT-003",
       "JBC-FLT-002",
-      "JBC-VRF-001"
+      "JBC-DBC-003",
+      "JBC-DBC-002",
+      "JBC-FLT-003",
+      "JBC-VRF-001",
+      "JBC-OBS-003",
+      "JBC-FLT-006",
+      "JBC-FLT-001",
+      "JBC-COG-001",
+      "JBC-SEC-005",
+      "JBC-DBC-005"
     ],
     "variances": [],
     "profile": "standard",
@@ -344,27 +360,27 @@
     ]
   },
   "mutated_files": [
-    "src/meridian/profiles/__init__.py",
-    "src/meridian/gateway/__init__.py",
-    "tests/test_gateway_cli_and_mcp.py",
-    "src/meridian/connectors/pocketcasts.py",
-    "src/meridian/profiles/binder.py",
-    "tests/test_profiles_and_runner.py",
-    "src/meridian/profiles/runner.py",
-    "src/meridian/gateway/mcp_server.py",
-    "src/meridian/domain/schemas.py",
-    "src/meridian/domain/bounds.py",
-    "tests/test_vertical_connectors.py",
     "src/meridian/domain/__init__.py",
-    "src/meridian/gateway/bedrock_runtime.py",
-    "tests/test_bounds.py",
-    "tests/test_domain_profiles_and_schemas.py",
-    "src/meridian/connectors/feeds.py",
-    "src/meridian/profiles/catalog.py",
     "src/meridian/gateway/cli.py",
-    "src/meridian/connectors/__init__.py",
+    "src/meridian/gateway/__init__.py",
     "src/meridian/__init__.py",
-    "src/meridian/gateway/sealer.py"
+    "tests/test_bounds.py",
+    "src/meridian/connectors/__init__.py",
+    "tests/test_vertical_connectors.py",
+    "src/meridian/profiles/binder.py",
+    "src/meridian/domain/schemas.py",
+    "src/meridian/profiles/runner.py",
+    "src/meridian/gateway/bedrock_runtime.py",
+    "src/meridian/gateway/mcp_server.py",
+    "tests/test_domain_profiles_and_schemas.py",
+    "src/meridian/profiles/__init__.py",
+    "src/meridian/domain/bounds.py",
+    "src/meridian/connectors/feeds.py",
+    "src/meridian/gateway/sealer.py",
+    "tests/test_gateway_cli_and_mcp.py",
+    "src/meridian/profiles/catalog.py",
+    "tests/test_profiles_and_runner.py",
+    "src/meridian/connectors/pocketcasts.py"
   ],
   "ratchet_scoped": false,
   "require_smt_verification": true,
@@ -407,8 +423,8 @@
         "wall_rating": "compartment_wall",
         "module_count": 3,
         "max_modules": 35,
-        "public_symbol_count": 17,
-        "breaker_count": 14,
+        "public_symbol_count": 18,
+        "breaker_count": 15,
         "topological_rank": 3,
         "redline_status": "existing"
       },
@@ -420,8 +436,8 @@
         "wall_rating": "compartment_wall",
         "module_count": 5,
         "max_modules": 35,
-        "public_symbol_count": 25,
-        "breaker_count": 25,
+        "public_symbol_count": 28,
+        "breaker_count": 28,
         "topological_rank": 0,
         "redline_status": "existing"
       },
@@ -433,8 +449,8 @@
         "wall_rating": "compartment_wall",
         "module_count": 4,
         "max_modules": 35,
-        "public_symbol_count": 10,
-        "breaker_count": 10,
+        "public_symbol_count": 11,
+        "breaker_count": 11,
         "topological_rank": 1,
         "redline_status": "existing"
       }
@@ -952,6 +968,14 @@
         "redline_status": "existing"
       },
       {
+        "pin_id": "meridian/domain::in:resolve_effective_profile",
+        "room_id": "meridian/domain",
+        "symbol_name": "resolve_effective_profile",
+        "direction": "inbound_port",
+        "has_circuit_breaker": true,
+        "redline_status": "existing"
+      },
+      {
         "pin_id": "meridian/gateway::in:BedrockTomlSection",
         "room_id": "meridian/gateway",
         "symbol_name": "BedrockTomlSection",
@@ -1152,9 +1176,33 @@
         "redline_status": "existing"
       },
       {
+        "pin_id": "meridian/gateway::in:ModelsTomlSection",
+        "room_id": "meridian/gateway",
+        "symbol_name": "ModelsTomlSection",
+        "direction": "inbound_port",
+        "has_circuit_breaker": true,
+        "redline_status": "existing"
+      },
+      {
         "pin_id": "meridian/gateway::in:PocketCastsTomlSection",
         "room_id": "meridian/gateway",
         "symbol_name": "PocketCastsTomlSection",
+        "direction": "inbound_port",
+        "has_circuit_breaker": true,
+        "redline_status": "existing"
+      },
+      {
+        "pin_id": "meridian/gateway::in:ProfileModelOverride",
+        "room_id": "meridian/gateway",
+        "symbol_name": "ProfileModelOverride",
+        "direction": "inbound_port",
+        "has_circuit_breaker": true,
+        "redline_status": "existing"
+      },
+      {
+        "pin_id": "meridian/gateway::in:ProfileModelOverridesMap",
+        "room_id": "meridian/gateway",
+        "symbol_name": "ProfileModelOverridesMap",
         "direction": "inbound_port",
         "has_circuit_breaker": true,
         "redline_status": "existing"
@@ -1240,6 +1288,14 @@
         "redline_status": "existing"
       },
       {
+        "pin_id": "meridian/gateway::in:resolve_profile_with_overrides",
+        "room_id": "meridian/gateway",
+        "symbol_name": "resolve_profile_with_overrides",
+        "direction": "inbound_port",
+        "has_circuit_breaker": true,
+        "redline_status": "existing"
+      },
+      {
         "pin_id": "meridian/gateway::in:resolve_vertical_connectors",
         "room_id": "meridian/gateway",
         "symbol_name": "resolve_vertical_connectors",
@@ -1275,6 +1331,14 @@
         "pin_id": "meridian/gateway::in:write_sealed_pair_transactional",
         "room_id": "meridian/gateway",
         "symbol_name": "write_sealed_pair_transactional",
+        "direction": "inbound_port",
+        "has_circuit_breaker": true,
+        "redline_status": "existing"
+      },
+      {
+        "pin_id": "meridian/profiles::in:BoundedProfileWallTimeoutSec",
+        "room_id": "meridian/profiles",
+        "symbol_name": "BoundedProfileWallTimeoutSec",
         "direction": "inbound_port",
         "has_circuit_breaker": true,
         "redline_status": "existing"
@@ -1347,6 +1411,14 @@
         "pin_id": "meridian/profiles::in:build_profile_scoped_toolset",
         "room_id": "meridian/profiles",
         "symbol_name": "build_profile_scoped_toolset",
+        "direction": "inbound_port",
+        "has_circuit_breaker": true,
+        "redline_status": "existing"
+      },
+      {
+        "pin_id": "meridian/profiles::in:compute_profile_wall_timeout_sec",
+        "room_id": "meridian/profiles",
+        "symbol_name": "compute_profile_wall_timeout_sec",
         "direction": "inbound_port",
         "has_circuit_breaker": true,
         "redline_status": "existing"
@@ -1588,6 +1660,12 @@
         "guard_kind": "jezz_callable"
       },
       {
+        "breaker_id": "meridian/domain::cb:resolve_effective_profile",
+        "room_id": "meridian/domain",
+        "symbol_name": "resolve_effective_profile",
+        "guard_kind": "jezz_callable"
+      },
+      {
         "breaker_id": "meridian/gateway::cb:BedrockTomlSection",
         "room_id": "meridian/gateway",
         "symbol_name": "BedrockTomlSection",
@@ -1654,9 +1732,21 @@
         "guard_kind": "strict_schema"
       },
       {
+        "breaker_id": "meridian/gateway::cb:ModelsTomlSection",
+        "room_id": "meridian/gateway",
+        "symbol_name": "ModelsTomlSection",
+        "guard_kind": "strict_schema"
+      },
+      {
         "breaker_id": "meridian/gateway::cb:PocketCastsTomlSection",
         "room_id": "meridian/gateway",
         "symbol_name": "PocketCastsTomlSection",
+        "guard_kind": "strict_schema"
+      },
+      {
+        "breaker_id": "meridian/gateway::cb:ProfileModelOverride",
+        "room_id": "meridian/gateway",
+        "symbol_name": "ProfileModelOverride",
         "guard_kind": "strict_schema"
       },
       {
@@ -1705,6 +1795,12 @@
         "breaker_id": "meridian/gateway::cb:resolve_meridian_state_store",
         "room_id": "meridian/gateway",
         "symbol_name": "resolve_meridian_state_store",
+        "guard_kind": "jezz_callable"
+      },
+      {
+        "breaker_id": "meridian/gateway::cb:resolve_profile_with_overrides",
+        "room_id": "meridian/gateway",
+        "symbol_name": "resolve_profile_with_overrides",
         "guard_kind": "jezz_callable"
       },
       {
@@ -1759,6 +1855,12 @@
         "breaker_id": "meridian/profiles::cb:build_profile_scoped_toolset",
         "room_id": "meridian/profiles",
         "symbol_name": "build_profile_scoped_toolset",
+        "guard_kind": "jezz_callable"
+      },
+      {
+        "breaker_id": "meridian/profiles::cb:compute_profile_wall_timeout_sec",
+        "room_id": "meridian/profiles",
+        "symbol_name": "compute_profile_wall_timeout_sec",
         "guard_kind": "jezz_callable"
       },
       {
@@ -1829,8 +1931,10 @@
         "bus_id": "meridian/gateway->meridian/domain",
         "source_room": "meridian/gateway",
         "target_room": "meridian/domain",
-        "port_symbols": [],
-        "call_count": 0,
+        "port_symbols": [
+          "resolve_effective_profile"
+        ],
+        "call_count": 1,
         "has_breaker_guard": true,
         "redline_status": "existing"
       },
@@ -1845,7 +1949,7 @@
           "get_builtin_profile",
           "list_builtin_profiles"
         ],
-        "call_count": 10,
+        "call_count": 11,
         "has_breaker_guard": true,
         "redline_status": "existing"
       },
@@ -2070,50 +2174,50 @@
     ],
     "invariant_pins": [],
     "redlines": [],
-    "netlist_digest": "sha256:cde7b9b095dd30329d14261bfaa6493e9a05a08aa4839638361b6eaaabc5729e"
+    "netlist_digest": "sha256:9e8ae91d372cfa8948a299b5276315e117006b089cc6d2de5b769f9323912bb5"
   },
   "inspection_report": {
     "permit_id": "PERMIT-MERIDIAN-V010",
     "ruling": "approved",
     "auto_detected_triggers": [
-      "verification_suite",
-      "external_boundary",
       "universal",
+      "external_boundary",
+      "verification_suite",
       "constrained_domain"
     ],
     "effective_code_ids": [
-      "JBC-FLT-005",
-      "JBC-COG-002",
-      "JBC-COG-004",
-      "JBC-DBC-002",
-      "JBC-FLT-001",
-      "JBC-DBC-003",
-      "JBC-SEC-004",
       "JBC-OBS-001",
+      "JBC-SEC-004",
       "JBC-VRF-005",
-      "JBC-COG-003",
-      "JBC-FLT-006",
-      "JBC-COG-005",
+      "JBC-SEC-003",
       "JBC-FLT-004",
+      "JBC-COG-005",
+      "JBC-DBC-004",
+      "JBC-COG-004",
       "JBC-VRF-002",
+      "JBC-DBC-001",
+      "JBC-VRF-003",
+      "JBC-FLT-005",
+      "JBC-SEC-006",
+      "JBC-VRF-006",
+      "JBC-COG-003",
+      "JBC-VRF-004",
+      "JBC-COG-002",
+      "JBC-SEC-002",
+      "JBC-COG-006",
       "JBC-SEC-001",
       "JBC-OBS-002",
-      "JBC-SEC-005",
-      "JBC-VRF-006",
-      "JBC-DBC-004",
-      "JBC-SEC-006",
-      "JBC-VRF-003",
-      "JBC-COG-006",
-      "JBC-DBC-001",
-      "JBC-DBC-005",
-      "JBC-SEC-002",
-      "JBC-SEC-003",
-      "JBC-OBS-003",
-      "JBC-COG-001",
-      "JBC-VRF-004",
-      "JBC-FLT-003",
       "JBC-FLT-002",
-      "JBC-VRF-001"
+      "JBC-DBC-003",
+      "JBC-DBC-002",
+      "JBC-FLT-003",
+      "JBC-VRF-001",
+      "JBC-OBS-003",
+      "JBC-FLT-006",
+      "JBC-FLT-001",
+      "JBC-COG-001",
+      "JBC-SEC-005",
+      "JBC-DBC-005"
     ],
     "section_verdicts": [
       {
@@ -2381,10 +2485,10 @@
       "JBC-VRF-006"
     ],
     "exercised_variance_ids": [],
-    "artifact_digest": "cb063e4187fd297a8e0f39a92a995b81465c961382ccd700ade713657b19d205",
-    "blueprint_netlist_digest": "sha256:cde7b9b095dd30329d14261bfaa6493e9a05a08aa4839638361b6eaaabc5729e",
-    "smt_proof_digest": "sha256:6659f0e3b6a1e84179bb46c1656a0f4f85b53fa1b8b1ab1951c41371d92d534c",
+    "artifact_digest": "5bd74abe82a12cb17001e754d0c76e439ea239f8dc3afdc665d75b32725f76bc",
+    "blueprint_netlist_digest": "sha256:9e8ae91d372cfa8948a299b5276315e117006b089cc6d2de5b769f9323912bb5",
+    "smt_proof_digest": "sha256:58ca048aee550d7a9bd5aa1fafde7e45450152b891233398583a138e1c869ec1",
     "proved_deductive_count": 5,
-    "inspector_seal": "sha256:231fb9ef6618912398e6046932702ea24faba454c5150705b9f9c67c50a73c8e"
+    "inspector_seal": "sha256:ec2a871a92113201fe938e225ffa03ee7c7c4b569b91d62c66553d3e10e50305"
   }
 }

@@ -35,6 +35,7 @@ from meridian.domain.schemas import (
     NonEmptyProvenanceSpans,
     SoftwareAdvisoryFinding,
     project_domain_record_to_envelope,
+    resolve_effective_profile,
 )
 
 __all__ = (
@@ -70,4 +71,5 @@ __all__ = (
     "clamp_feed_item_limit",
     "clamp_http_timeout_sec",
     "project_domain_record_to_envelope",
+    "resolve_effective_profile",
 )

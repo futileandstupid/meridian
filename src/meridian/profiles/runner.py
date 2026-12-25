@@ -24,6 +24,7 @@ from jezz.agents.providers import GuardedProviderModel
 from jezz.guards import (
     STRICT_FROZEN_CONFIG,
     WIRE_TUPLE_VALIDATOR,
+    FiniteFloat,
     IdentifierStr,
     InstanceGuard,
     ShortText,
@@ -58,6 +59,9 @@ from meridian.profiles.binder import (
 type GuardedSearchProvider = Annotated[SearchProviderPort, InstanceGuard(SearchProviderPort)]
 type GuardedArtifactLake = Annotated[ArtifactLakePort, InstanceGuard(ArtifactLakePort)]
 type GuardedHybridIndex = Annotated[HybridIndexPort, InstanceGuard(HybridIndexPort)]
+type BoundedProfileWallTimeoutSec = Annotated[FiniteFloat, Field(ge=1.0, le=600.0)]
+
+_MAX_PROFILE_WALL_TIMEOUT_SEC: Final[float] = 600.0
 
 
 def _coerce_draft_mode(value: object) -> object:
@@ -390,6 +394,7 @@ async def _run_and_project_domain_profile(
         corpus_namespace=profile.corpus_namespace,
         max_sources=profile.max_sources,
         timeout_sec=profile.timeout_sec,
+        agent_timeout_sec=profile.agent_timeout_sec,
     )
     dossier = await run_epistemic_research(
         run_cfg,
@@ -433,6 +438,16 @@ async def _run_and_project_domain_profile(
 
 
 @jezz_callable
+def compute_profile_wall_timeout_sec(
+    profile: DomainResearchProfile,
+) -> BoundedProfileWallTimeoutSec:
+    """Compute bounded outer wall-clock deadline from HTTP and agent-turn timeouts (INV-018)."""
+    http_budget = float(profile.timeout_sec) * 3.0
+    agent_budget = (float(profile.agent_timeout_sec) * 2.0) + float(profile.timeout_sec)
+    return min(_MAX_PROFILE_WALL_TIMEOUT_SEC, max(http_budget, agent_budget))
+
+
+@jezz_callable
 async def execute_domain_profile(
     profile: DomainResearchProfile,
     request: ProfileExecutionRequest,
@@ -440,7 +455,7 @@ async def execute_domain_profile(
     deps: ProfileExecutionDeps,
 ) -> DomainProfileRunResult:
     """Execute least-privilege ``augur`` research, rubric verification, and typed projection."""
-    async with asyncio.timeout(float(profile.timeout_sec) * 3.0):
+    async with asyncio.timeout(compute_profile_wall_timeout_sec(profile)):
         _preflight_capacities_publish(profile, request, deps)
         if deps.connectors:
             _ = bind_profile_capabilities(profile, deps.connectors)

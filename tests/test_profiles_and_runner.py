@@ -14,6 +14,8 @@ from augur.connectors import (
     CapacitiesDraftMode,
 )
 from augur.domain import (
+    MAX_AGENT_TURN_TIMEOUT_SEC,
+    MIN_AGENT_TURN_TIMEOUT_SEC,
     BoundConnectorCapability,
     BoundedHttpTimeoutSec,
     BoundedIngestBatchLimit,
@@ -29,6 +31,7 @@ from augur.domain import (
     SynthesizedClaim,
     posture_to_rank,
 )
+from augur.kernel import ResearchRunConfig, run_epistemic_research
 from bedrock.domain import (
     ArtifactWriteReceipt,
     BoundedSearchTopK,
@@ -47,6 +50,7 @@ from jezz.secrets import DEFAULT_AGENT_REASON
 from pydantic import SecretStr
 from pydantic_ai.models.test import TestModel
 
+import meridian.profiles.runner as runner_mod
 from meridian.connectors import (
     FeedConnectorConfig,
     FeedVerticalConnector,
@@ -62,6 +66,7 @@ from meridian.domain import (
     MediaEpisodeSynthesisNote,
     SoftwareAdvisoryFinding,
     admits_profile_capability_rank,
+    resolve_effective_profile,
 )
 from meridian.profiles import (
     MEDIA_FEEDS_PROFILE,
@@ -71,6 +76,7 @@ from meridian.profiles import (
     ProfileExecutionRequest,
     bind_profile_capabilities,
     build_profile_scoped_toolset,
+    compute_profile_wall_timeout_sec,
     evaluate_profile_rubric,
     execute_domain_profile,
     get_builtin_profile,
@@ -723,7 +729,7 @@ async def test_inv011_connector_ownership_severity_verdict_and_preflight(
             ProfileExecutionRequest(query="Slow run"),
             deps=slow_deps,
         )
-    assert observed_deadlines[0] == 6.0
+    assert observed_deadlines[0] == 242.0
 
 
 def test_inv014_clause_window_negated_severity_stripping() -> None:
@@ -856,3 +862,118 @@ async def test_inv016_builtin_profiles_daily_note_default_and_capacities_v2_mode
         assert obj_res.capacities_receipt is not None
         assert captured_requests[-1][0] == "/object/markdown"
         assert b"struct-override-02" in captured_requests[-1][2]
+
+
+async def test_inv018_runner_forwards_agent_timeout_and_aligns_outer_deadline(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """execute_domain_profile forwards agent_timeout_sec and aligns outer asyncio.timeout."""
+    lake = LocalCasArtifactLake(ContainedPath.from_parts(tmp_path, "inv018_lake"))
+    doc_text = "Critical CVE-2026-3131 advisory verified under extended agent timeout."
+    rec = lake.put_blob(doc_text.encode("utf-8"), media_type="text/plain")
+    span = ProvenanceSpan(
+        artifact_uri=rec.artifact_uri,
+        artifact_sha256=rec.sha256_hex,
+        start_byte=0,
+        end_byte=rec.size_bytes,
+    )
+    synth_model = TestModel(
+        custom_output_args={
+            "claims": [
+                {
+                    "claim_id": "clm-018-1",
+                    "statement": doc_text,
+                    "confidence": 0.95,
+                    "provenance_spans": [span.model_dump()],
+                }
+            ]
+        }
+    )
+    falsifier_ok = TestModel(
+        custom_output_args={
+            "outcome": "supported",
+            "rationale": "Confirmed in archived advisory.",
+            "contradicting_spans": [],
+        }
+    )
+    captured_configs: list[ResearchRunConfig] = []
+
+    async def _spy_run_research(
+        cfg: ResearchRunConfig,
+        *,
+        search_provider: _HermeticSearchProvider,
+        artifact_lake: LocalCasArtifactLake,
+        hybrid_index: _InMemoryHybridIndex,
+        synthesizer_runtime_model: TestModel | None = None,
+        falsifier_runtime_model: TestModel | None = None,
+    ) -> EpistemicDossier:
+        captured_configs.append(cfg)
+        return await run_epistemic_research(
+            cfg,
+            search_provider=search_provider,
+            artifact_lake=artifact_lake,
+            hybrid_index=hybrid_index,
+            synthesizer_runtime_model=synthesizer_runtime_model,
+            falsifier_runtime_model=falsifier_runtime_model,
+        )
+
+    observed_outer_deadlines: list[float | None] = []
+    real_timeout = asyncio.timeout
+
+    def _record_timeout(delay: float | None) -> asyncio.Timeout:
+        observed_outer_deadlines.append(delay)
+        return real_timeout(delay)
+
+    monkeypatch.setattr(runner_mod, "run_epistemic_research", _spy_run_research)
+    monkeypatch.setattr(asyncio, "timeout", _record_timeout)
+    effective_profile = resolve_effective_profile(
+        SOFTWARE_ADVISORY_PROFILE,
+        synthesizer_model="antigravity:claude-sonnet-5-5-low",
+        falsifier_model="google:gemini-3.8-flash",
+        agent_timeout_sec=210,
+    )
+    res = await execute_domain_profile(
+        effective_profile,
+        ProfileExecutionRequest(query="Evaluate CVE-2026-3131", dossier_id="dos_inv018"),
+        deps=ProfileExecutionDeps(
+            search_provider=_HermeticSearchProvider(
+                "https://advisories.example.com/CVE-2026-3131",
+                "CVE-2026-3131",
+                doc_text,
+            ),
+            artifact_lake=lake,
+            hybrid_index=_InMemoryHybridIndex(),
+            synthesizer_runtime_model=synth_model,
+            falsifier_runtime_model=falsifier_ok,
+        ),
+    )
+    assert len(captured_configs) == 1
+    assert captured_configs[0].agent_timeout_sec == 210
+    assert captured_configs[0].timeout_sec == 30
+    assert res.dossier.synthesizer_model == "antigravity:claude-sonnet-5-5-low"
+    assert res.dossier.falsifier_model == "google:gemini-3.8-flash"
+    assert observed_outer_deadlines[0] == 450.0
+
+
+@given(
+    http_timeout=st.integers(min_value=1, max_value=30),
+    agent_timeout=st.integers(
+        min_value=MIN_AGENT_TURN_TIMEOUT_SEC,
+        max_value=MAX_AGENT_TURN_TIMEOUT_SEC,
+    ),
+)
+def test_hypothesis_inv018_profile_wall_deadline_alignment(
+    http_timeout: int,
+    agent_timeout: int,
+) -> None:
+    """Property: outer profile wall timeout matches bounded 600.0s formula and >= agent_timeout."""
+    customized = SOFTWARE_ADVISORY_PROFILE.model_copy(update={"timeout_sec": http_timeout})
+    effective = resolve_effective_profile(customized, agent_timeout_sec=agent_timeout)
+    expected = min(
+        600.0,
+        max(float(http_timeout) * 3.0, (float(agent_timeout) * 2.0) + float(http_timeout)),
+    )
+    actual = compute_profile_wall_timeout_sec(effective)
+    assert actual == expected
+    assert float(agent_timeout) <= actual <= 600.0
