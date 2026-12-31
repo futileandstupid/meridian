@@ -982,6 +982,14 @@
       "redline_status": "existing"
     },
     {
+      "pin_id": "meridian/profiles::in:GuardedCitationVerifier",
+      "room_id": "meridian/profiles",
+      "symbol_name": "GuardedCitationVerifier",
+      "direction": "inbound_port",
+      "has_circuit_breaker": true,
+      "redline_status": "existing"
+    },
+    {
       "pin_id": "meridian/profiles::in:GuardedConnectorPort",
       "room_id": "meridian/profiles",
       "symbol_name": "GuardedConnectorPort",
@@ -1618,7 +1626,7 @@
         "admits_profile_capability_rank",
         "project_domain_record_to_envelope"
       ],
-      "call_count": 9,
+      "call_count": 10,
       "has_breaker_guard": true,
       "redline_status": "existing"
     }
@@ -1816,5 +1824,5 @@
   ],
   "invariant_pins": [],
   "redlines": [],
-  "netlist_digest": "sha256:4ce5dc1303bd24a698bf0edab647f99e1058e3a6626017edaf0b9008d9e2bbdd"
+  "netlist_digest": "sha256:5b4527985658d22df2696923d3eb0d66d6ff0a59c315e3caaff4026c300e2e2a"
 }

@@ -1,0 +1,12 @@
+{
+  "permit_id": "PRM-MERIDIAN-13-CLAIM-PROJECTION-V030",
+  "mandate_id": "MND-MERIDIAN-13-CLAIM-PROJECTION-V030",
+  "head_sha": "e49de808bab8f5defd45a369ccebbed95b2e4e93",
+  "red_attestation_digest": "sha256:dc550a86ae1780cedb74c1c97a2d692643ca3c34caf764a150c26da20a937408",
+  "green_test_digest": "sha256:94ec2e57d6cffdda84371113f67ce039dc109723f386ed2faea4853fd6515e57",
+  "artifact_digest": "sha256:49553b9b31eb81cfce27813c3d047bd251b8b068628b434b28bfa1542f9671fc",
+  "dossier_relpath": ".jezz/dossiers/PRM-MERIDIAN-13-CLAIM-PROJECTION-V030.json",
+  "contract_obligations_checked": 19,
+  "sealed_at_iso": "2026-12-30T20:59:11Z",
+  "receipt_seal": "sha256:94e746fff585db47ceffd08ee037254809d6eb994b5790df54812df98f52e0e3"
+}
