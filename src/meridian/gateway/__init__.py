@@ -24,6 +24,7 @@ from meridian.gateway.cli import (
 )
 from meridian.gateway.mcp_server import (
     DEFAULT_CONNECTORS_TOML_REL,
+    BibliographicTomlSection,
     ConnectorSeq,
     FeedsTomlSection,
     GuardedConnector,
@@ -38,6 +39,7 @@ from meridian.gateway.mcp_server import (
     PocketCastsTomlSection,
     ProfileModelOverride,
     ProfileModelOverridesMap,
+    build_bibliographic_connector_config,
     build_meridian_mcp_server,
     load_contained_connectors_toml,
     resolve_profile_with_overrides,
@@ -57,6 +59,7 @@ from meridian.gateway.sealer import (
 __all__ = [
     "DEFAULT_CONNECTORS_TOML_REL",
     "BedrockTomlSection",
+    "BibliographicTomlSection",
     "BoundedCliTimeoutSec",
     "CapacitiesCliOverrides",
     "CapacitiesTomlSection",
@@ -87,6 +90,7 @@ __all__ = [
     "SealedArtifactText",
     "SealedTextWriterFn",
     "atomic_write_contained_text",
+    "build_bibliographic_connector_config",
     "build_capacities_connector_config",
     "build_meridian_mcp_server",
     "coalesce_bedrock_manifest_rel",

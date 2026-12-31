@@ -6,28 +6,39 @@ import inspect
 import socket
 import sys
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 import httpx
 import pytest
-from augur.domain import ConnectorPort, MutationPosture
+from augur.domain import (
+    ConnectorPort,
+    ExternalCitationRef,
+    MutationPosture,
+    UpstreamCitationStatus,
+    UpstreamCitationVerifierPort,
+)
 from augur.sandbox.monty_firewall import build_posture_scoped_toolset
 from bedrock.domain import (
     BoundedCasVersion,
     BoundedInlineStateBytes,
     BoundedKeyPageLimit,
+    BoundedSearchTopK,
+    EmbeddingVectorTuple,
+    HybridSearchHit,
+    IndexedPassage,
     OperationalStatePort,
     VersionedStateRecord,
     compute_sha256_hex,
     parse_credential_vault_uri,
 )
-from bedrock.local import LocalSqliteStateStore
+from bedrock.local import LocalCasArtifactLake, LocalSqliteStateStore
 from hypothesis import given
 from hypothesis import strategies as st
 from jezz.guards import (
     BudgetExceededError,
     ContainedPath,
+    FiniteFloat,
     IdentifierStr,
     NonNegativeInt,
     ShortText,
@@ -36,6 +47,9 @@ from jezz.secrets import DEFAULT_AGENT_REASON
 from pydantic import SecretStr
 
 from meridian.connectors import (
+    BibliographicConnectorConfig,
+    BibliographicLookupResult,
+    BibliographicRegistryConnector,
     FeedConnectorConfig,
     FeedEntryCoreRecord,
     FeedFormatKind,
@@ -50,7 +64,10 @@ from meridian.connectors import (
     PocketCastsVerticalConnector,
     assert_xml_free_of_doctype_and_entities,
     compute_pocketcasts_retry_delay_ms,
+    compute_title_similarity_bps,
+    count_author_surname_overlap,
     parse_feed_payload,
+    reconstruct_openalex_abstract,
     validate_public_feed_url,
 )
 
@@ -1169,3 +1186,445 @@ def test_hypothesis_inv019_multi_feed_quarantine_vs_fail_closed_airlocks(
         assert (env_count, fail_count) == (-1, -1)
     else:
         assert (env_count, fail_count) == (healthy_total, fault_total)
+
+
+class _BiblioTestIndex:
+    """In-memory HybridIndexPort double for bibliographic ladder tests with LCOM4 == 1."""
+
+    def __init__(self) -> None:
+        self._rows: list[IndexedPassage] = []
+
+    def upsert_passages(self, passages: Sequence[IndexedPassage]) -> int:
+        self._rows.extend(passages)
+        return len(passages)
+
+    def search_hybrid(
+        self,
+        corpus_namespace: IdentifierStr,
+        query_text: ShortText,
+        *,
+        query_embedding: EmbeddingVectorTuple = (),
+        top_k: BoundedSearchTopK = 10,
+        lexical_weight: FiniteFloat = 0.5,
+    ) -> tuple[HybridSearchHit, ...]:
+        _ = (query_text, query_embedding, lexical_weight)
+        matched = [p for p in self._rows if p.corpus_namespace == corpus_namespace][:top_k]
+        return tuple(
+            HybridSearchHit(
+                passage=p,
+                lexical_score=1.0,
+                vector_score=0.0,
+                fused_score=1.0,
+            )
+            for p in matched
+        )
+
+
+def _dispatch_biblio_mock_route(
+    request: httpx.Request,
+    counters: dict[str, int],
+) -> httpx.Response:
+    host = request.url.host
+    path = request.url.path
+    counters[host] = counters.get(host, 0) + 1
+    assert "scholar.google" not in host
+
+    if path == "/works/10.1038/s41586-025-00001-1" and host == "api.crossref.org":
+        assert "mailto=research@example.org" in str(request.url) or (
+            "mailto:research@example.org" in request.headers.get("User-Agent", "")
+        )
+        return httpx.Response(
+            200,
+            json={
+                "message": {
+                    "DOI": "10.1038/s41586-025-00001-1",
+                    "title": ["Quantum Error Mitigation at Scale"],
+                    "author": [{"family": "Kandala", "given": "Abhinav"}],
+                    "issued": {"date-parts": [[2025]]},
+                    "container-title": ["Nature"],
+                }
+            },
+        )
+    if path == "/works/https://doi.org/10.1038/s41586-025-00001-1" and host == "api.openalex.org":
+        return httpx.Response(
+            200,
+            json={
+                "id": "https://openalex.org/W1",
+                "doi": "https://doi.org/10.1038/s41586-025-00001-1",
+                "display_name": "Quantum Error Mitigation at Scale",
+                "publication_year": 2025,
+                "authorships": [{"author": {"display_name": "Abhinav Kandala"}}],
+                "best_oa_location": {
+                    "is_oa": True,
+                    "pdf_url": None,
+                    "landing_page_url": "https://oa.example.org/papers/qem-2025.txt",
+                },
+                "abstract_inverted_index": {
+                    "Zero-noise": [0],
+                    "extrapolation": [1],
+                    "reduces": [2],
+                    "bias.": [3],
+                },
+            },
+        )
+    if host == "oa.example.org" and path == "/papers/qem-2025.txt":
+        return httpx.Response(
+            200,
+            text='Full primary text: "zero-noise extrapolation suppresses hardware bias by 10x".',
+            headers={"Content-Type": "text/plain; charset=utf-8"},
+        )
+    return _dispatch_biblio_secondary_routes(request, counters)
+
+
+def _dispatch_biblio_secondary_routes(
+    request: httpx.Request,
+    counters: dict[str, int],
+) -> httpx.Response:
+    host = request.url.host
+    path = request.url.path
+    if "10.1126/science.paywalled24" in path:
+        if host == "api.crossref.org":
+            if counters.get("rate_limit_once", 0) == 0:
+                counters["rate_limit_once"] = 1
+                return httpx.Response(429, headers={"Retry-After": "1"})
+            return httpx.Response(
+                200,
+                json={
+                    "message": {
+                        "DOI": "10.1126/science.paywalled24",
+                        "title": ["Topological Superconductivity in Nanowires"],
+                        "author": [{"family": "Lutchyn", "given": "Roman"}],
+                        "issued": {"date-parts": [[2024]]},
+                        "abstract": (
+                            "<jats:p>Official deposited abstract: "
+                            '"Majorana zero modes exhibit quantized conductance".</jats:p>'
+                        ),
+                    }
+                },
+            )
+        return httpx.Response(404)
+    if "10.1109/metaonly.2024.99" in path:
+        if host == "api.crossref.org":
+            return httpx.Response(
+                200,
+                json={
+                    "message": {
+                        "DOI": "10.1109/metaonly.2024.99",
+                        "title": ["Paywalled Register-Transfer Verification"],
+                        "author": [{"family": "Pnueli", "given": "Amir"}],
+                        "issued": {"date-parts": [[2024]]},
+                    }
+                },
+            )
+        return httpx.Response(404)
+    return _dispatch_biblio_arxiv_and_openalex_routes(request)
+
+
+def _dispatch_biblio_arxiv_and_openalex_routes(request: httpx.Request) -> httpx.Response:
+    host = request.url.host
+    path = request.url.path
+    query_str = str(request.url.query)
+    if host == "export.arxiv.org" and ("2401.99999" in query_str or "search_query=" in query_str):
+        return httpx.Response(
+            200,
+            content=(
+                b'<?xml version="1.0" encoding="UTF-8"?>'
+                b"<feed xmlns='http://www.w3.org/2005/Atom'>"
+                b"<entry><id>http://arxiv.org/abs/2401.99999v1</id>"
+                b"<title>Verifiable Deductive SMT Kernels</title>"
+                b"<summary>arXiv official abstract text for deductive SMT kernels.</summary>"
+                b"<published>2024-01-15T00:00:00Z</published>"
+                b"<link title='html' href='https://oa.example.org/arxiv/2401.99999.html'/>"
+                b"<author><name>Leonardo de Moura</name></author></entry></feed>"
+            ),
+            headers={"Content-Type": "application/atom+xml"},
+        )
+    if host == "oa.example.org" and path == "/arxiv/2401.99999.html":
+        return httpx.Response(
+            200,
+            text=(
+                "<html><body><h1>SMT Kernels</h1>"
+                "<p>Verified full-text HTML body for SMT.</p></body></html>"
+            ),
+            headers={"Content-Type": "text/html; charset=utf-8"},
+        )
+    if host == "export.arxiv.org" and "9999.00001" in query_str:
+        return httpx.Response(
+            200,
+            content=b'<!DOCTYPE feed [<!ENTITY xxe "boom">]><feed/>',
+            headers={"Content-Type": "application/atom+xml"},
+        )
+    if host == "api.openalex.org" and "search=" in query_str:
+        return httpx.Response(
+            200,
+            json={
+                "results": [
+                    {
+                        "id": "https://openalex.org/W_REAL",
+                        "doi": "https://doi.org/10.1038/nature14539",
+                        "display_name": "Deep Learning",
+                        "publication_year": 2015,
+                        "ids": {
+                            "pmid": "https://pubmed.ncbi.nlm.nih.gov/26017442",
+                            "pmcid": "https://www.ncbi.nlm.nih.gov/pmc/articles/PMC999111",
+                        },
+                        "primary_location": {"source": {"display_name": "Nature"}},
+                        "open_access": {"oa_url": "https://oa.example.org/papers/binary.pdf"},
+                        "authorships": [
+                            {"author": {"display_name": "Yann LeCun"}},
+                            {"author": {"display_name": "Yoshua Bengio"}},
+                            {"author": {"display_name": "Geoffrey Hinton"}},
+                        ],
+                    }
+                ]
+            },
+        )
+    return _dispatch_biblio_pubmed_and_search_routes(request)
+
+
+def _dispatch_biblio_pubmed_and_search_routes(request: httpx.Request) -> httpx.Response:
+    host = request.url.host
+    path = request.url.path
+    query_str = str(request.url.query)
+    if host == "oa.example.org" and path == "/papers/binary.pdf":
+        return httpx.Response(
+            200,
+            content=b"%PDF-1.7 binary payload falls back cleanly",
+            headers={"Content-Type": "application/pdf"},
+        )
+    if host == "api.crossref.org" and "query.bibliographic=" in query_str:
+        return httpx.Response(
+            200,
+            json={
+                "message": {
+                    "items": [
+                        {
+                            "DOI": "10.1038/nature14539",
+                            "title": ["Deep Learning"],
+                            "author": [{"family": "LeCun", "given": "Yann"}],
+                            "issued": {"date-parts": [["2015"]]},
+                            "container-title": ["Nature"],
+                        }
+                    ]
+                }
+            },
+        )
+    if host == "eutils.ncbi.nlm.nih.gov" and path.endswith("/esearch.fcgi"):
+        return httpx.Response(200, json={"esearchresult": {"idlist": ["38001234"]}})
+    if host == "eutils.ncbi.nlm.nih.gov" and "db=pubmed" in query_str:
+        return httpx.Response(
+            200,
+            content=(
+                b'<?xml version="1.0"?>'
+                b"<PubmedArticleSet><PubmedArticle><MedlineCitation>"
+                b"<Article><Journal><JournalIssue><PubDate><Year>2024</Year></PubDate>"
+                b"</JournalIssue><Title>Cell</Title></Journal>"
+                b"<ArticleTitle>CRISPR Epigenome Editing Fidelity</ArticleTitle>"
+                b"<Abstract><AbstractText>Official PubMed abstract prose.</AbstractText></Abstract>"
+                b"<AuthorList><Author><LastName>Doudna</LastName><ForeName>Jennifer</ForeName>"
+                b"</Author></AuthorList></Article></MedlineCitation>"
+                b"<PubmedData><ArticleIdList>"
+                b"<ArticleId IdType='pubmed'>38001234</ArticleId>"
+                b"<ArticleId IdType='pmc'>PMC999111</ArticleId>"
+                b"<ArticleId IdType='doi'>10.1016/j.cell.2024.01.001</ArticleId>"
+                b"</ArticleIdList></PubmedData></PubmedArticle></PubmedArticleSet>"
+            ),
+            headers={"Content-Type": "application/xml"},
+        )
+    if host == "eutils.ncbi.nlm.nih.gov" and "db=pmc" in query_str:
+        return httpx.Response(
+            200,
+            content=(
+                b'<?xml version="1.0"?>'
+                b"<pmc-articleset><article><body><p>"
+                b'PMC open-access full text: "epigenome editing achieves 99.4% target specificity".'
+                b"</p></body></article></pmc-articleset>"
+            ),
+            headers={"Content-Type": "application/xml"},
+        )
+    return httpx.Response(404)
+
+
+async def _assert_biblio_airlocks_and_plane_b(
+    conn: BibliographicRegistryConnector,
+    lake: LocalCasArtifactLake,
+    index: _BiblioTestIndex,
+) -> None:
+    assert isinstance(conn, ConnectorPort)
+    assert isinstance(conn, UpstreamCitationVerifierPort)
+    assert conn.connector_id == "bibliographic"
+    specs = conn.capability_specs()
+    assert {s.name for s in specs} == {"bibliographic_lookup_work", "bibliographic_search_works"}
+    assert all(s.posture == MutationPosture.READ_ONLY and s.posture_rank == 0 for s in specs)
+    assert await conn.ingest_batch(limit=10) == ()
+    _ = build_posture_scoped_toolset(
+        conn.bind_capabilities(),
+        session_ceiling=MutationPosture.READ_ONLY,
+        timeout_sec=15,
+    )
+
+    bound = {b.spec.name: b.handler for b in conn.bind_capabilities()}
+    arxiv_lookup = await _invoke_async_bound(
+        bound["bibliographic_lookup_work"],
+        BibliographicLookupResult,
+        identifier="arXiv:2401.99999",
+    )
+    assert arxiv_lookup.count >= 1
+    assert arxiv_lookup.works[0].arxiv_id == "2401.99999"
+
+    doi_lookup = await _invoke_async_bound(
+        bound["bibliographic_lookup_work"],
+        BibliographicLookupResult,
+        identifier="https://doi.org/10.1038/s41586-025-00001-1",
+    )
+    assert doi_lookup.count >= 1
+    pmid_lookup = await _invoke_async_bound(
+        bound["bibliographic_lookup_work"],
+        BibliographicLookupResult,
+        identifier="PMID: 38001234",
+    )
+    assert pmid_lookup.count == 1
+    assert pmid_lookup.works[0].pmcid == "PMC999111"
+    free_lookup = await _invoke_async_bound(
+        bound["bibliographic_lookup_work"],
+        BibliographicLookupResult,
+        identifier="Deep Learning",
+    )
+    assert free_lookup.count >= 1
+    search_out = await _invoke_async_bound(
+        bound["bibliographic_search_works"],
+        BibliographicLookupResult,
+        query="Deep Learning",
+        limit=10,
+    )
+    assert search_out.count >= 2
+
+    with pytest.raises(ValueError, match=r"DOCTYPE|ENTITY"):
+        await conn.verify_citations(
+            (
+                ExternalCitationRef(
+                    ref_id="ref-xxe",
+                    raw_citation_text="arXiv:9999.00001",
+                    arxiv_id="9999.00001",
+                ),
+            ),
+            lake,
+            index,
+        )
+
+    zero_hop_ref = ExternalCitationRef(
+        ref_id="ref-zero-hop",
+        raw_citation_text="10.1038/s41586-025-00001-1",
+        doi="10.1038/s41586-025-00001-1",
+    )
+    zero_out, zero_recs, zero_psgs = await conn.verify_citations(
+        (zero_hop_ref,),
+        lake,
+        index,
+        max_hop_depth=0,
+    )
+    assert zero_out == (zero_hop_ref,)
+    assert zero_recs == () and zero_psgs == ()
+
+
+async def test_inv_bib_001_002_bibliographic_registry_three_tier_ladder_and_airlocks(
+    tmp_path: Path,
+) -> None:
+    """BibliographicRegistryConnector enforces READ_ONLY airlocks and the 3-tier ladder."""
+    assert (
+        reconstruct_openalex_abstract({"Quantum": [0], "mitigation": [1]}) == "Quantum mitigation"
+    )
+    assert compute_title_similarity_bps("Quantum Error Mitigation", "Quantum Error Mitigation") == (
+        10_000
+    )
+    assert count_author_surname_overlap(("A. Kandala",), ("Abhinav Kandala",)) == 1
+
+    with pytest.raises(ValueError):
+        BibliographicConnectorConfig(
+            crossref_base_url="https://scholar.google.com",
+        )
+
+    counters: dict[str, int] = {}
+    slept_ms: list[int] = []
+
+    async def _record_sleep(ms: int) -> None:
+        slept_ms.append(ms)
+
+    lake = LocalCasArtifactLake(ContainedPath.from_parts(tmp_path, "bib_lake"))
+    index = _BiblioTestIndex()
+    cfg = BibliographicConnectorConfig.from_unclamped(
+        polite_mailto="research@example.org",
+        timeout_sec=12,
+        base_backoff_ms=200,
+    )
+    transport = httpx.MockTransport(lambda req: _dispatch_biblio_mock_route(req, counters))
+    async with httpx.AsyncClient(transport=transport) as mock_http:
+        conn = BibliographicRegistryConnector(
+            cfg,
+            http_client=mock_http,
+            sleep_ms_fn=_record_sleep,
+        )
+        await _assert_biblio_airlocks_and_plane_b(conn, lake, index)
+
+        refs = (
+            ExternalCitationRef(
+                ref_id="tier1-oa",
+                raw_citation_text="Kandala (2023) Quantum Error Mitigation at Scale",
+                doi="10.1038/s41586-025-00001-1",
+                attributed_authors=("Kandala",),
+                published_year=2023,
+            ),
+            ExternalCitationRef(
+                ref_id="tier2-abs",
+                raw_citation_text="Lutchyn (2024) Topological Superconductivity in Nanowires",
+                doi="10.1126/science.paywalled24",
+                attributed_authors=("Lutchyn",),
+                published_year=2024,
+            ),
+            ExternalCitationRef(
+                ref_id="tier3-meta",
+                raw_citation_text="Pnueli (2024) Paywalled Register-Transfer Verification",
+                doi="10.1109/metaonly.2024.99",
+                attributed_authors=("Pnueli",),
+                published_year=2024,
+            ),
+            ExternalCitationRef(
+                ref_id="tier1-pmc-xml",
+                raw_citation_text="Doudna (2024) CRISPR Epigenome Editing Fidelity PMID:38001234",
+                attributed_authors=("Doudna, Jennifer",),
+                published_year=2024,
+            ),
+            ExternalCitationRef(
+                ref_id="tier1-arxiv-html",
+                raw_citation_text=(
+                    "de Moura (2024) Verifiable Deductive SMT Kernels arXiv:2401.99999"
+                ),
+                arxiv_id="2401.99999",
+                attributed_authors=("de Moura",),
+                published_year=2024,
+            ),
+            ExternalCitationRef(
+                ref_id="tier3-chimera",
+                raw_citation_text=(
+                    "LeCun, Bengio, Hinton (2015), Autonomous Hyperdimensional Compiler Fusion, "
+                    "Nature."
+                ),
+                attributed_authors=("LeCun", "Bengio", "Hinton"),
+                published_year=2015,
+                venue="Nature",
+            ),
+        )
+        resolved, receipts, passages = await conn.verify_citations(refs, lake, index)
+        by_id = {r.ref_id: r for r in resolved}
+        assert by_id["tier1-oa"].status == UpstreamCitationStatus.VERIFIED_PRIMARY_TEXT
+        assert by_id["tier1-oa"].resolved_artifact_uri is not None
+        assert by_id["tier1-pmc-xml"].status == UpstreamCitationStatus.VERIFIED_PRIMARY_TEXT
+        assert by_id["tier1-arxiv-html"].status == UpstreamCitationStatus.VERIFIED_PRIMARY_TEXT
+        assert by_id["tier2-abs"].status == UpstreamCitationStatus.VERIFIED_ABSTRACT_ONLY
+        assert by_id["tier2-abs"].resolved_artifact_uri is not None
+        assert by_id["tier3-meta"].status == UpstreamCitationStatus.VERIFIED_METADATA_ONLY
+        assert by_id["tier3-meta"].resolved_artifact_uri is None
+        assert by_id["tier3-chimera"].status == UpstreamCitationStatus.PHANTOM_OR_MISQUOTED
+        assert len(receipts) == 4
+        assert len(passages) >= 4
+        assert slept_ms == [1_000]

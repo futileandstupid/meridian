@@ -10,6 +10,7 @@ type CapabilityRankInt = Annotated[int, Field(ge=0, le=2)]
 type BoundedFeedItemLimit = Annotated[int, Field(ge=1, le=200)]
 type BoundedHttpTimeoutSec = Annotated[int, Field(ge=1, le=30)]
 type BoundedBackoffDelayMs = Annotated[int, Field(ge=100, le=60_000)]
+type BasisPointsInt = Annotated[int, Field(ge=0, le=10_000)]
 
 MIN_FEED_ITEM_LIMIT: Final[int] = 1
 MAX_FEED_ITEM_LIMIT: Final[int] = 200
@@ -17,6 +18,10 @@ MIN_HTTP_TIMEOUT_SEC: Final[int] = 1
 MAX_HTTP_TIMEOUT_SEC: Final[int] = 30
 MIN_BACKOFF_DELAY_MS: Final[int] = 100
 MAX_BACKOFF_DELAY_MS: Final[int] = 60_000
+MAX_BIBLIO_SCORE_BPS: Final[int] = 10_000
+MIN_BIBLIO_TITLE_MATCH_BPS: Final[int] = 7_500
+MIN_DOI_TITLE_MATCH_BPS: Final[int] = 5_500
+MAX_PREPRINT_LAG_YEARS: Final[int] = 2
 
 
 @jezz_callable
@@ -80,3 +85,47 @@ def clamp_backoff_delay_ms(delay_ms: NonNegativeInt) -> BoundedBackoffDelayMs:
     if delay_ms > 60_000:
         return 60_000
     return delay_ms
+
+
+@jezz_callable
+@icontract.require(lambda title_similarity_bps: 0 <= title_similarity_bps <= 10_000)
+@icontract.require(lambda author_overlap_count: author_overlap_count >= 0)
+@icontract.require(lambda abs_year_delta: abs_year_delta >= 0)
+@icontract.ensure(lambda result: 0 <= result <= 10_000)
+@icontract.ensure(lambda abs_year_delta, result: (abs_year_delta <= 2) or (result == 0))
+@icontract.ensure(
+    lambda title_similarity_bps, result: (title_similarity_bps >= 5_500) or (result == 0)
+)
+@icontract.ensure(
+    lambda title_similarity_bps, author_overlap_count, has_exact_doi, result: (
+        has_exact_doi
+        or ((title_similarity_bps >= 7_500 and author_overlap_count >= 1) or (result == 0))
+    )
+)
+@icontract.ensure(
+    lambda title_similarity_bps, author_overlap_count, abs_year_delta, result: (
+        (not (title_similarity_bps >= 7_500 and author_overlap_count >= 1 and abs_year_delta <= 2))
+        or (result >= 7_250)
+    )
+)
+def classify_bibliographic_match_bps(
+    title_similarity_bps: BasisPointsInt,
+    author_overlap_count: NonNegativeInt,
+    abs_year_delta: NonNegativeInt,
+    has_exact_doi: bool,
+) -> BasisPointsInt:
+    """Score bibliographic match in ``[0, 10000]`` bps, rejecting chimeras and >2y lag."""
+    if abs_year_delta > 2:
+        return 0
+    if title_similarity_bps < 5_500:
+        return 0
+    if not has_exact_doi and (title_similarity_bps < 7_500 or author_overlap_count < 1):
+        return 0
+    if title_similarity_bps < 7_500 and author_overlap_count < 1:
+        return 0
+    doi_bonus = 1_500 if has_exact_doi else 0
+    author_bonus = 500 if author_overlap_count >= 2 else (250 if author_overlap_count == 1 else 0)
+    raw_score = title_similarity_bps + doi_bonus + author_bonus - (abs_year_delta * 250)
+    if raw_score > 10_000:
+        return 10_000
+    return raw_score

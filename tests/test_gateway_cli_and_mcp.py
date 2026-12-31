@@ -66,6 +66,7 @@ from meridian.connectors import FeedConnectorConfig, FeedPollFailure, FeedVertic
 from meridian.domain import DomainProfileRunResult
 from meridian.gateway import (
     BedrockTomlSection,
+    BibliographicTomlSection,
     CapacitiesTomlSection,
     FeedsTomlSection,
     McpConnectorIngestReport,
@@ -78,6 +79,7 @@ from meridian.gateway import (
     PocketCastsTomlSection,
     ProfileModelOverride,
     atomic_write_contained_text,
+    build_bibliographic_connector_config,
     build_meridian_mcp_server,
     load_contained_connectors_toml,
     resolve_meridian_bedrock_ports,
@@ -339,7 +341,7 @@ async def test_meridian_cli_dry_run_and_mcp_connector_wiring(tmp_path: Path) -> 
     rc_list, out_list, _ = _run_cli_capture(("list-profiles",), tmp_path)
     assert rc_list == 0
     catalog = McpProfilesCatalogReport.model_validate_json(out_list)
-    assert len(catalog.profiles) == 3
+    assert len(catalog.profiles) == 4
 
     def _mock_handler(req: httpx.Request) -> httpx.Response:
         if req.url.path == "/rss.xml":
@@ -1105,7 +1107,7 @@ async def _assert_inv015_inv016_ingest_and_mcp_toml(
             falsifier_model_override=cli_deps.falsifier_runtime_model,
         ),
     )
-    assert mcp_server.version == "0.3.0"
+    assert mcp_server.version == "0.4.0"
     _ = await mcp_server.call_tool(
         "meridian_run_profile",
         {
@@ -1482,7 +1484,7 @@ async def _assert_inv019_mcp_and_all_dead_gateway(
             state_store=mcp_store,
         ),
     )
-    assert server.version == "0.3.0"
+    assert server.version == "0.4.0"
     mcp_res = await server.call_tool(
         "meridian_ingest_vertical",
         {"connector_id": "feeds", "limit": 10},
@@ -1545,12 +1547,12 @@ async def _assert_inv019_mcp_and_all_dead_gateway(
 async def test_inv019_cli_and_mcp_vertical_ingest_failed_feeds_and_version(
     tmp_path: Path,
 ) -> None:
-    """CLI and stdio MCP surface McpConnectorIngestReport.failed_feeds and v0.3.0 version."""
+    """CLI and stdio MCP surface McpConnectorIngestReport.failed_feeds and v0.4.0 version."""
     repo_anchor = Path(__file__).resolve().parents[1]
     pyproject_cp = ContainedPath.from_parts(repo_anchor, "pyproject.toml")
     pyproject_doc = tomllib.loads(pyproject_cp.resolved_path.read_text(encoding="utf-8"))
     project_tbl = pyproject_doc.get("project", {})
-    assert isinstance(project_tbl, dict) and project_tbl.get("version") == "0.3.0"
+    assert isinstance(project_tbl, dict) and project_tbl.get("version") == "0.4.0"
 
     def _handler(req: httpx.Request) -> httpx.Response:
         if req.url.path == "/rss.xml":
@@ -1585,3 +1587,44 @@ async def test_inv019_cli_and_mcp_vertical_ingest_failed_feeds_and_version(
         assert cli_rep.failed_feeds[0].feed_url == "https://feeds.example.com/dead-404.xml"
 
         await _assert_inv019_mcp_and_all_dead_gateway(tmp_path, mock_http, cli_deps)
+
+
+async def test_inv_bib_003_gateway_bibliographic_toml_and_v040_parity(
+    tmp_path: Path,
+) -> None:
+    """MeridianConnectorsToml parses [bibliographic] and wires scientific_literature over MCP."""
+    ws = ContainedPath.from_parts(tmp_path, "bib_gw_ws").resolved_path
+    atomic_write_contained_text(
+        ContainedPath.from_parts(ws, ".meridian/connectors.toml"),
+        "[bibliographic]\n"
+        'polite_mailto = "polite-pool@example.org"\n'
+        "timeout_sec = 20\n"
+        "base_backoff_ms = 500\n"
+        "item_limit = 15\n",
+    )
+    loaded = load_contained_connectors_toml(ws)
+    assert loaded.bibliographic == BibliographicTomlSection(
+        polite_mailto="polite-pool@example.org",
+        timeout_sec=20,
+        base_backoff_ms=500,
+        item_limit=15,
+    )
+    bib_cfg = build_bibliographic_connector_config(loaded.bibliographic)
+    assert bib_cfg.polite_mailto == "polite-pool@example.org"
+    assert bib_cfg.timeout_sec == 20
+    assert bib_cfg.base_backoff_ms == 500
+    assert bib_cfg.item_limit == 15
+
+    resolved = resolve_vertical_connectors(ws)
+    assert [c.connector_id for c in resolved] == ["bibliographic"]
+
+    cli_deps = _build_cli_research_deps(tmp_path)
+    rc_sci, out_sci, err_sci = _run_cli_capture(
+        ("run-profile", "--profile", "scientific_literature", "--query", "CVE-2026-9900"),
+        ws,
+        deps=cli_deps,
+    )
+    assert rc_sci == 0, err_sci
+    parsed_sci = DomainProfileRunResult.model_validate_json(out_sci)
+    assert parsed_sci.profile_id == "scientific_literature"
+    assert len(parsed_sci.domain_records) == 1

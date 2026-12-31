@@ -1,5 +1,17 @@
-"""Public portal for Meridian READ_ONLY vertical feed and PocketCasts connectors."""
+"""Public portal for Meridian READ_ONLY vertical feed, PocketCasts, and bibliographic connectors."""
 
+from meridian.connectors.bibliographic import (
+    AuthorNameSeq,
+    BibliographicConnectorConfig,
+    BibliographicLookupResult,
+    BibliographicRegistryConnector,
+    BibliographicRegistryKind,
+    BibliographicWorkRecord,
+    InvertedIndexMap,
+    compute_title_similarity_bps,
+    count_author_surname_overlap,
+    reconstruct_openalex_abstract,
+)
 from meridian.connectors.feeds import (
     FEED_ENTRY_CONTRACT,
     FeedConnectorConfig,
@@ -32,6 +44,12 @@ from meridian.connectors.pocketcasts import (
 __all__ = [
     "FEED_ENTRY_CONTRACT",
     "POCKETCASTS_EPISODE_CONTRACT",
+    "AuthorNameSeq",
+    "BibliographicConnectorConfig",
+    "BibliographicLookupResult",
+    "BibliographicRegistryConnector",
+    "BibliographicRegistryKind",
+    "BibliographicWorkRecord",
     "FeedConnectorConfig",
     "FeedEntryCoreRecord",
     "FeedFormatKind",
@@ -42,6 +60,7 @@ __all__ = [
     "FeedVerticalConnector",
     "GuardedAsyncHttpClient",
     "GuardedStateStore",
+    "InvertedIndexMap",
     "NormalizedFeedItem",
     "PocketCastsConnectorConfig",
     "PocketCastsEpisodeFilter",
@@ -52,6 +71,9 @@ __all__ = [
     "PocketCastsVerticalConnector",
     "assert_xml_free_of_doctype_and_entities",
     "compute_pocketcasts_retry_delay_ms",
+    "compute_title_similarity_bps",
+    "count_author_surname_overlap",
     "parse_feed_payload",
+    "reconstruct_openalex_abstract",
     "validate_public_feed_url",
 ]

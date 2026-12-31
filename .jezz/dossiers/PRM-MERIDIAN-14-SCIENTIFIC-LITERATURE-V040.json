@@ -1,0 +1,12 @@
+{
+  "permit_id": "PRM-MERIDIAN-14-SCIENTIFIC-LITERATURE-V040",
+  "mandate_id": "MND-MERIDIAN-14-SCIENTIFIC-LITERATURE-V040",
+  "head_sha": "9659d2400af2f19cc6f6bc0226642d6f8c20eeb2",
+  "red_attestation_digest": "sha256:baa1241740b8e32416194db0c49e77887e1fb79f2c6beee2e8109288e3d35238",
+  "green_test_digest": "sha256:9da31d4c31fd4d7bd4f37d11c66d1b109d667ac9ec67ae81c114b7d9d1396254",
+  "artifact_digest": "sha256:378ce272be1eb55ade04cf8b1cc662d8b7841b8a190b3d597f18eb26377b5e2d",
+  "dossier_relpath": ".jezz/dossiers/PRM-MERIDIAN-14-SCIENTIFIC-LITERATURE-V040.json",
+  "contract_obligations_checked": 37,
+  "sealed_at_iso": "2026-12-31T00:28:14Z",
+  "receipt_seal": "sha256:0466b68c137d2cb641c17c892229da87720088002559bed78688769c6d6e2ae5"
+}

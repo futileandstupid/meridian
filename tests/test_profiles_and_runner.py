@@ -34,6 +34,7 @@ from augur.domain import (
     SearchResultItem,
     SynthesizedClaim,
     UpstreamCitationStatus,
+    UpstreamCitationVerifierPort,
     posture_to_rank,
 )
 from augur.kernel import ResearchRunConfig, run_epistemic_research
@@ -61,6 +62,7 @@ from pydantic_ai.models.test import TestModel
 
 import meridian.profiles.runner as runner_mod
 from meridian.connectors import (
+    BibliographicConnectorConfig,
     FeedConnectorConfig,
     FeedVerticalConnector,
     PocketCastsConnectorConfig,
@@ -73,6 +75,7 @@ from meridian.domain import (
     DomainResearchProfile,
     DomainRubricCriterion,
     MediaEpisodeSynthesisNote,
+    ScientificLiteratureFinding,
     SoftwareAdvisoryFinding,
     admits_profile_capability_rank,
     resolve_effective_profile,
@@ -80,6 +83,7 @@ from meridian.domain import (
 from meridian.profiles import (
     MEDIA_FEEDS_PROFILE,
     PERSONAL_SYNTHESIS_PROFILE,
+    SCIENTIFIC_LITERATURE_PROFILE,
     SOFTWARE_ADVISORY_PROFILE,
     ProfileExecutionDeps,
     ProfileExecutionRequest,
@@ -368,10 +372,12 @@ def test_least_privilege_binding_and_three_builtin_profiles(tmp_path: Path) -> N
         "software_advisory",
         "personal_synthesis",
         "media_feeds",
+        "scientific_literature",
     )
     assert get_builtin_profile("software_advisory") == SOFTWARE_ADVISORY_PROFILE
     assert get_builtin_profile("personal_synthesis") == PERSONAL_SYNTHESIS_PROFILE
     assert get_builtin_profile("media_feeds") == MEDIA_FEEDS_PROFILE
+    assert get_builtin_profile("scientific_literature") == SCIENTIFIC_LITERATURE_PROFILE
     with pytest.raises(ValueError, match="Unknown Meridian DomainResearchProfile"):
         get_builtin_profile("nonexistent_profile")
 
@@ -536,6 +542,9 @@ def _assert_typed_record_matches_kind(kind: DomainProfileKind, record: object) -
         return
     if kind == DomainProfileKind.PERSONAL_SYNTHESIS:
         assert isinstance(record, CrossContextKnowledgeNote)
+        return
+    if kind == DomainProfileKind.SCIENTIFIC_LITERATURE:
+        assert isinstance(record, ScientificLiteratureFinding)
         return
     assert isinstance(record, MediaEpisodeSynthesisNote)
 
@@ -894,17 +903,31 @@ async def test_inv018_runner_forwards_agent_timeout_and_aligns_outer_deadline(
         search_provider: _HermeticSearchProvider,
         artifact_lake: LocalCasArtifactLake,
         hybrid_index: _InMemoryHybridIndex,
-        synthesizer_runtime_model: FunctionModel | TestModel | None = None,
-        falsifier_runtime_model: TestModel | None = None,
+        **model_opts: FunctionModel | TestModel | UpstreamCitationVerifierPort | None,
     ) -> EpistemicDossier:
         captured_configs.append(cfg)
+        synth_m = model_opts.get("synthesizer_runtime_model")
+        fals_m = model_opts.get("falsifier_runtime_model")
+        cit_v = model_opts.get("citation_verifier")
+        assert not isinstance(synth_m, UpstreamCitationVerifierPort)
+        assert isinstance(fals_m, (TestModel, type(None)))
+        if isinstance(cit_v, UpstreamCitationVerifierPort):
+            return await run_epistemic_research(
+                cfg,
+                search_provider=search_provider,
+                artifact_lake=artifact_lake,
+                hybrid_index=hybrid_index,
+                synthesizer_runtime_model=synth_m,
+                falsifier_runtime_model=fals_m,
+                citation_verifier=cit_v,
+            )
         return await run_epistemic_research(
             cfg,
             search_provider=search_provider,
             artifact_lake=artifact_lake,
             hybrid_index=hybrid_index,
-            synthesizer_runtime_model=synthesizer_runtime_model,
-            falsifier_runtime_model=falsifier_runtime_model,
+            synthesizer_runtime_model=synth_m,
+            falsifier_runtime_model=fals_m,
         )
 
     observed_outer_deadlines: list[float | None] = []
@@ -1313,3 +1336,194 @@ async def test_inv_proj_001_003_supported_only_projection_and_verifier_forwardin
     assert pruned_res.domain_records == ()
     assert pruned_res.core_envelopes == ()
     assert pruned_res.dossier.verdicts[0].outcome == ClaimDisposition.CONTESTED
+
+
+def _assert_scientific_rubric_rejects_unverified_secondary() -> None:
+    blob = b"Literature review summarizing an unverified external claim."
+    sha = compute_sha256_hex(blob)
+    rec = ArtifactWriteReceipt(
+        artifact_uri=f"cas://sha256/{sha}",
+        sha256_hex=sha,
+        size_bytes=len(blob),
+        media_type="text/plain",
+    )
+    span = ProvenanceSpan(
+        artifact_uri=rec.artifact_uri,
+        artifact_sha256=sha,
+        start_byte=0,
+        end_byte=len(blob),
+    )
+    for bad_status in (
+        UpstreamCitationStatus.UNVERIFIED_HEARSAY,
+        UpstreamCitationStatus.VERIFIED_METADATA_ONLY,
+        UpstreamCitationStatus.PHANTOM_OR_MISQUOTED,
+    ):
+        dossier = EpistemicDossier(
+            dossier_id="dos_sci_rubric",
+            query="Evaluate secondary citation status",
+            synthesizer_model="google:gemini-3.8-flash",
+            falsifier_model="anthropic:claude-sonnet-4-6",
+            archived_artifacts=(rec,),
+            claims=(
+                SynthesizedClaim(
+                    claim_id="clm-sec-1",
+                    statement="High-level paraphrase of external study without direct quotes.",
+                    confidence=0.9,
+                    provenance_spans=(span,),
+                    attribution_kind=AttributionKind.SECONDARY_HEARSAY,
+                    cited_external_refs=(
+                        ExternalCitationRef(
+                            ref_id="ref-1",
+                            raw_citation_text="Doe et al. (2025)",
+                            status=bad_status,
+                        ),
+                    ),
+                ),
+            ),
+            verdicts=(
+                FalsificationVerdict(
+                    claim_id="clm-sec-1",
+                    reviewer_model="anthropic:claude-sonnet-4-6",
+                    outcome=ClaimDisposition.SUPPORTED,
+                    rationale="Reviewer supported high-level paraphrase.",
+                ),
+            ),
+        )
+        audit = evaluate_profile_rubric(SCIENTIFIC_LITERATURE_PROFILE, dossier)
+        assert audit.passed is False
+        assert audit.unverified_secondary_citation_count == 1
+
+
+async def test_inv_bib_003_scientific_literature_profile_and_zero_egress_personal_privacy(
+    tmp_path: Path,
+) -> None:
+    """scientific_literature auto-injects bibliographic verifier; personal_synthesis emits 0 I/O."""
+    assert "bibliographic" in SCIENTIFIC_LITERATURE_PROFILE.allowed_connector_ids
+    assert "bibliographic" in SOFTWARE_ADVISORY_PROFILE.allowed_connector_ids
+    assert "bibliographic" in MEDIA_FEEDS_PROFILE.allowed_connector_ids
+    assert "bibliographic" not in PERSONAL_SYNTHESIS_PROFILE.allowed_connector_ids
+    assert "bibliographic_lookup_work" not in PERSONAL_SYNTHESIS_PROFILE.allowed_capability_names
+    _assert_scientific_rubric_rejects_unverified_secondary()
+
+    egress_calls: list[str] = []
+
+    def _bib_handler(req: httpx.Request) -> httpx.Response:
+        egress_calls.append(str(req.url))
+        if req.url.host == "api.crossref.org":
+            return httpx.Response(
+                200,
+                json={
+                    "message": {
+                        "DOI": "10.1038/s41586-026-00077-1",
+                        "title": ["Verified Fault-Tolerant Logical Qubits"],
+                        "author": [{"family": "Bluvstein", "given": "Dolev"}],
+                        "issued": {"date-parts": [[2026]]},
+                        "abstract": (
+                            "<jats:p>Official abstract: "
+                            '"logical error rates drop below physical threshold".</jats:p>'
+                        ),
+                    }
+                },
+            )
+        return httpx.Response(404)
+
+    doc_body = (
+        "Review article citing Bluvstein (2026) doi:10.1038/s41586-026-00077-1 reporting "
+        '"logical error rates drop below physical threshold".'
+    )
+
+    def _sci_synth(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        prompt_str = " ".join(str(m) for m in messages)
+        token = next(
+            part.removeprefix("passage_id=")
+            for part in prompt_str.split()
+            if part.startswith("passage_id=")
+        )
+        return ModelResponse(
+            parts=[
+                ToolCallPart(
+                    tool_name=info.output_tools[0].name,
+                    args={
+                        "claims": [
+                            {
+                                "claim_id": "clm-sci-1",
+                                "statement": doc_body,
+                                "confidence": 0.94,
+                                "passage_id": token,
+                                "verbatim_anchors": [doc_body],
+                                "attribution_kind": "secondary_hearsay",
+                                "cited_external_refs": [
+                                    {
+                                        "ref_id": "ref-bluvstein-26",
+                                        "raw_citation_text": (
+                                            "Bluvstein (2026) Verified Fault-Tolerant Logical "
+                                            "Qubits"
+                                        ),
+                                        "doi": "10.1038/s41586-026-00077-1",
+                                        "attributed_authors": ["Bluvstein"],
+                                        "published_year": 2026,
+                                    }
+                                ],
+                            }
+                        ]
+                    },
+                )
+            ]
+        )
+
+    lake = LocalCasArtifactLake(ContainedPath.from_parts(tmp_path, "sci_lake"))
+    search = _HermeticSearchProvider("https://reviews.example.org/qec", "QEC Review", doc_body)
+    falsifier_ok = TestModel(
+        custom_output_args={
+            "outcome": "supported",
+            "rationale": "Confirmed in official abstract.",
+            "contradicting_spans": [],
+        }
+    )
+    async with httpx.AsyncClient(transport=httpx.MockTransport(_bib_handler)) as bib_http:
+        sci_res = await execute_domain_profile(
+            SCIENTIFIC_LITERATURE_PROFILE,
+            ProfileExecutionRequest(query="Logical qubit threshold", dossier_id="dos_sci_ok"),
+            deps=ProfileExecutionDeps(
+                search_provider=search,
+                artifact_lake=lake,
+                hybrid_index=_InMemoryHybridIndex(),
+                bibliographic_config=BibliographicConnectorConfig(
+                    polite_mailto="sci@example.org",
+                ),
+                bibliographic_http_client=bib_http,
+                synthesizer_runtime_model=FunctionModel(_sci_synth),
+                falsifier_runtime_model=falsifier_ok,
+            ),
+        )
+        assert sci_res.rubric_audit.passed is True
+        assert len(egress_calls) >= 1
+        assert isinstance(sci_res.domain_records[0], ScientificLiteratureFinding)
+        assert sci_res.domain_records[0].primary_doi == "10.1038/s41586-026-00077-1"
+        assert (
+            sci_res.domain_records[0].citation_status
+            == UpstreamCitationStatus.VERIFIED_ABSTRACT_ONLY
+        )
+
+        egress_calls.clear()
+        priv_res = await execute_domain_profile(
+            PERSONAL_SYNTHESIS_PROFILE,
+            ProfileExecutionRequest(
+                query="Private note synthesis must emit zero bibliographic HTTP calls",
+                dossier_id="dos_priv_zero_egress",
+                require_rubric_pass=False,
+            ),
+            deps=ProfileExecutionDeps(
+                search_provider=search,
+                artifact_lake=lake,
+                hybrid_index=_InMemoryHybridIndex(),
+                bibliographic_config=BibliographicConnectorConfig(
+                    polite_mailto="sci@example.org",
+                ),
+                bibliographic_http_client=bib_http,
+                synthesizer_runtime_model=FunctionModel(_sci_synth),
+                falsifier_runtime_model=falsifier_ok,
+            ),
+        )
+        assert egress_calls == []
+        assert priv_res.domain_records == ()

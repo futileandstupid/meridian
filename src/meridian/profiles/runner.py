@@ -2,6 +2,7 @@
 
 import asyncio
 import re
+from dataclasses import dataclass
 from typing import Annotated, Final
 
 from alloy.domain import UtcIsoTimestampStr
@@ -12,11 +13,13 @@ from augur.connectors import (
     publish_dossier_to_capacities,
 )
 from augur.domain import (
+    AttributionKind,
     ClaimDisposition,
     ConnectorPort,
     EpistemicDossier,
     SearchProviderPort,
     SynthesizedClaim,
+    UpstreamCitationStatus,
     UpstreamCitationVerifierPort,
     admits_claim_for_projection,
     claim_disposition_to_rank,
@@ -42,6 +45,10 @@ from jezz.guards import (
 from jezz.secrets import GuardedSecretProvider
 from pydantic import BaseModel, BeforeValidator, Field
 
+from meridian.connectors.bibliographic import (
+    BibliographicConnectorConfig,
+    BibliographicRegistryConnector,
+)
 from meridian.connectors.feeds import GuardedAsyncHttpClient, GuardedStateStore
 from meridian.domain.bounds import admits_profile_capability_rank
 from meridian.domain.schemas import (
@@ -56,6 +63,7 @@ from meridian.domain.schemas import (
     DomainRubricCriterionResult,
     DomainTypedRecord,
     MediaEpisodeSynthesisNote,
+    ScientificLiteratureFinding,
     SoftwareAdvisoryFinding,
     project_domain_record_to_envelope,
 )
@@ -139,14 +147,40 @@ class ProfileExecutionDeps(BaseModel):
     synthesizer_runtime_model: GuardedProviderModel | None = None
     falsifier_runtime_model: GuardedProviderModel | None = None
     citation_verifier: GuardedCitationVerifier | None = None
+    bibliographic_config: BibliographicConnectorConfig | None = None
+    bibliographic_http_client: GuardedAsyncHttpClient | None = None
+
+
+_UNVERIFIED_SECONDARY_STATUSES: Final[frozenset[UpstreamCitationStatus]] = frozenset(
+    {
+        UpstreamCitationStatus.UNVERIFIED_HEARSAY,
+        UpstreamCitationStatus.VERIFIED_METADATA_ONLY,
+        UpstreamCitationStatus.PHANTOM_OR_MISQUOTED,
+    }
+)
+
+
+def _claim_has_unverified_secondary_citation(claim: SynthesizedClaim) -> bool:
+    if any(ref.status in _UNVERIFIED_SECONDARY_STATUSES for ref in claim.cited_external_refs):
+        return True
+    return (
+        claim.attribution_kind == AttributionKind.SECONDARY_HEARSAY
+        and not claim.cited_external_refs
+    )
+
+
+@dataclass(frozen=True)
+class _RubricEvalCounts:
+    refuted_count: int
+    distinct_artifact_count: int
+    unverified_secondary_count: int
+    combined_text: str
 
 
 def _evaluate_single_criterion(
     criterion: DomainRubricCriterion,
     supported_claims: list[SynthesizedClaim],
-    refuted_count: int,
-    distinct_artifact_count: int,
-    combined_text: str,
+    counts: _RubricEvalCounts,
 ) -> DomainRubricCriterionResult:
     qualifying = [c for c in supported_claims if c.confidence >= criterion.min_confidence]
     failures: list[str] = []
@@ -154,32 +188,47 @@ def _evaluate_single_criterion(
         failures.append(
             f"qualifying_supported={len(qualifying)} < {criterion.min_supported_claims}"
         )
-    if distinct_artifact_count < criterion.min_distinct_artifacts:
+    if counts.distinct_artifact_count < criterion.min_distinct_artifacts:
         failures.append(
-            f"distinct_artifacts={distinct_artifact_count} < {criterion.min_distinct_artifacts}"
+            f"distinct_artifacts={counts.distinct_artifact_count} < "
+            f"{criterion.min_distinct_artifacts}"
         )
-    if criterion.require_zero_refuted_claims and refuted_count > 0:
-        failures.append(f"refuted_claims={refuted_count} > 0")
-    missing_kw = [kw for kw in criterion.required_keywords if kw.lower() not in combined_text]
+    if criterion.require_zero_refuted_claims and counts.refuted_count > 0:
+        failures.append(f"refuted_claims={counts.refuted_count} > 0")
+    if (
+        criterion.require_zero_unverified_secondary_citations
+        and counts.unverified_secondary_count > 0
+    ):
+        failures.append(f"unverified_secondary_citations={counts.unverified_secondary_count} > 0")
+    missing_kw = [
+        kw for kw in criterion.required_keywords if kw.lower() not in counts.combined_text
+    ]
     if missing_kw:
         failures.append(f"missing_keywords={','.join(missing_kw)}")
 
     if not failures:
         detail = (
             f"Passed: {len(qualifying)} supported claim(s), "
-            f"{distinct_artifact_count} distinct artifact(s), {refuted_count} refuted."
+            f"{counts.distinct_artifact_count} distinct artifact(s), "
+            f"{counts.refuted_count} refuted."
         )
         return DomainRubricCriterionResult(
             criterion_id=criterion.criterion_id,
             passed=True,
             detail=detail[:1024],
             require_zero_refuted_claims=criterion.require_zero_refuted_claims,
+            require_zero_unverified_secondary_citations=(
+                criterion.require_zero_unverified_secondary_citations
+            ),
         )
     return DomainRubricCriterionResult(
         criterion_id=criterion.criterion_id,
         passed=False,
         detail=("Failed: " + "; ".join(failures))[:1024],
         require_zero_refuted_claims=criterion.require_zero_refuted_claims,
+        require_zero_unverified_secondary_citations=(
+            criterion.require_zero_unverified_secondary_citations
+        ),
     )
 
 
@@ -224,16 +273,15 @@ def evaluate_profile_rubric(
     supported, refuted = _partition_verdict_claims(dossier)
     distinct_artifacts = {s.artifact_uri for c in dossier.claims for s in c.provenance_spans}
     combined_text = " ".join(c.statement.lower() for c in dossier.claims)
-
+    unverified_sec = sum(1 for c in supported if _claim_has_unverified_secondary_citation(c))
+    counts = _RubricEvalCounts(
+        refuted_count=len(refuted),
+        distinct_artifact_count=len(distinct_artifacts),
+        unverified_secondary_count=unverified_sec,
+        combined_text=combined_text,
+    )
     results = tuple(
-        _evaluate_single_criterion(
-            crit,
-            supported,
-            len(refuted),
-            len(distinct_artifacts),
-            combined_text,
-        )
-        for crit in profile.rubric_criteria
+        _evaluate_single_criterion(crit, supported, counts) for crit in profile.rubric_criteria
     )
     return DomainRubricAuditReport(
         profile_id=profile.profile_id,
@@ -241,6 +289,7 @@ def evaluate_profile_rubric(
         supported_claim_count=len(supported),
         refuted_claim_count=len(refuted),
         distinct_artifact_count=len(distinct_artifacts),
+        unverified_secondary_citation_count=unverified_sec,
         criterion_results=results,
     )
 
@@ -263,6 +312,37 @@ def _extract_advisory_identifier(statement: str) -> IdentifierStr:
     return "GHSA-" + raw_token[5:].lower()
 
 
+def _build_scientific_finding_record(
+    dossier: EpistemicDossier,
+    claim: SynthesizedClaim,
+    idx: int,
+) -> ScientificLiteratureFinding:
+    primary_doi: str | None = None
+    arxiv_id: str | None = None
+    status = UpstreamCitationStatus.VERIFIED_PRIMARY_TEXT
+    for ref in claim.cited_external_refs:
+        if primary_doi is None and ref.doi is not None:
+            primary_doi = ref.doi
+        if arxiv_id is None and ref.arxiv_id is not None:
+            arxiv_id = ref.arxiv_id
+        if ref.status in {
+            UpstreamCitationStatus.VERIFIED_PRIMARY_TEXT,
+            UpstreamCitationStatus.VERIFIED_ABSTRACT_ONLY,
+        }:
+            status = ref.status
+            break
+    return ScientificLiteratureFinding(
+        finding_id=f"{dossier.dossier_id}_lit_{idx}",
+        claim_id=claim.claim_id,
+        primary_doi=primary_doi,
+        arxiv_id=arxiv_id,
+        citation_status=status,
+        summary=claim.statement,
+        confidence=claim.confidence,
+        provenance_spans=claim.provenance_spans,
+    )
+
+
 def _project_single_claim_record(
     profile: DomainResearchProfile,
     dossier: EpistemicDossier,
@@ -280,6 +360,8 @@ def _project_single_claim_record(
             confidence=claim.confidence,
             provenance_spans=claim.provenance_spans,
         )
+    if profile.kind == DomainProfileKind.SCIENTIFIC_LITERATURE:
+        return _build_scientific_finding_record(dossier, claim, idx)
     if profile.kind == DomainProfileKind.PERSONAL_SYNTHESIS:
         return CrossContextKnowledgeNote(
             note_id=f"{dossier.dossier_id}_note_{idx}",
@@ -426,6 +508,20 @@ def _resolve_permitted_citation_verifier(
             conn.connector_id in allowed_cids,
         ):
             return conn
+    if admits_profile_capability_rank(ceiling_rank, 0, "bibliographic" in allowed_cids):
+        base_cfg = (
+            deps.bibliographic_config
+            if deps.bibliographic_config is not None
+            else BibliographicConnectorConfig(
+                corpus_namespace=profile.corpus_namespace,
+                timeout_sec=profile.timeout_sec,
+            )
+        )
+        eff_cfg = base_cfg.model_copy(update={"corpus_namespace": profile.corpus_namespace})
+        return BibliographicRegistryConnector(
+            eff_cfg,
+            http_client=deps.bibliographic_http_client,
+        )
     return None
 
 

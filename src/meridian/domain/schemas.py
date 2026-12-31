@@ -24,6 +24,8 @@ from augur.domain import (
     ConfidenceScore,
     EpistemicDossier,
     MutationPosture,
+    UpstreamCitationStatus,
+    WireUpstreamCitationStatus,
     are_distinct_model_families,
     classify_model_family,
 )
@@ -60,6 +62,7 @@ class DomainProfileKind(StrEnum):
     SOFTWARE_ADVISORY = "software_advisory"
     PERSONAL_SYNTHESIS = "personal_synthesis"
     MEDIA_FEEDS = "media_feeds"
+    SCIENTIFIC_LITERATURE = "scientific_literature"
 
 
 class AdvisorySeverity(StrEnum):
@@ -83,6 +86,7 @@ class DomainRubricCriterion(BaseModel):
     min_distinct_artifacts: PositiveInt = 1
     min_confidence: ConfidenceScore = 0.6
     require_zero_refuted_claims: bool = True
+    require_zero_unverified_secondary_citations: bool = False
     required_keywords: Annotated[
         tuple[IdentifierStr, ...],
         WIRE_TUPLE_VALIDATOR,
@@ -99,6 +103,7 @@ class DomainRubricCriterionResult(BaseModel):
     passed: bool
     detail: ShortText
     require_zero_refuted_claims: bool = True
+    require_zero_unverified_secondary_citations: bool = False
 
 
 def _assert_rubric_report_count_consistency(report: DomainRubricAuditReport) -> None:
@@ -122,6 +127,16 @@ def _assert_rubric_report_count_consistency(report: DomainRubricAuditReport) -> 
             "cannot mark a zero-refutation criterion as passed (INV-009)."
         )
         raise ValueError(msg)
+    if report.unverified_secondary_citation_count > 0 and any(
+        item.passed and item.require_zero_unverified_secondary_citations
+        for item in report.criterion_results
+    ):
+        msg = (
+            "DomainRubricAuditReport with "
+            f"unverified_secondary_citation_count={report.unverified_secondary_citation_count} "
+            "cannot mark a zero-unverified-secondary-citations criterion as passed (INV-BIB-003)."
+        )
+        raise ValueError(msg)
 
 
 class DomainRubricAuditReport(BaseModel):
@@ -134,6 +149,7 @@ class DomainRubricAuditReport(BaseModel):
     supported_claim_count: NonNegativeInt
     refuted_claim_count: NonNegativeInt
     distinct_artifact_count: NonNegativeInt
+    unverified_secondary_citation_count: NonNegativeInt = 0
     criterion_results: Annotated[
         tuple[DomainRubricCriterionResult, ...],
         WIRE_TUPLE_VALIDATOR,
@@ -347,8 +363,34 @@ class MediaEpisodeSynthesisNote(BaseModel):
         return self
 
 
+class ScientificLiteratureFinding(BaseModel):
+    """Typed primary/open-access/abstract-verified scientific literature finding (INV-BIB-003)."""
+
+    model_config = STRICT_FROZEN_CONFIG
+
+    finding_id: IdentifierStr
+    claim_id: IdentifierStr
+    primary_doi: ShortText | None = None
+    arxiv_id: ShortText | None = None
+    citation_status: WireUpstreamCitationStatus = UpstreamCitationStatus.VERIFIED_PRIMARY_TEXT
+    summary: NonEmptyStr
+    confidence: ConfidenceScore = 1.0
+    provenance_spans: NonEmptyProvenanceSpans
+
+    @model_validator(mode="after")
+    def _verify_non_empty_spans(self) -> Self:
+        _enforce_non_empty_provenance_spans(
+            self.provenance_spans,
+            f"ScientificLiteratureFinding '{self.finding_id}'",
+        )
+        return self
+
+
 type DomainTypedRecord = (
-    SoftwareAdvisoryFinding | CrossContextKnowledgeNote | MediaEpisodeSynthesisNote
+    SoftwareAdvisoryFinding
+    | CrossContextKnowledgeNote
+    | MediaEpisodeSynthesisNote
+    | ScientificLiteratureFinding
 )
 
 
@@ -385,6 +427,7 @@ _EXPECTED_RECORD_TYPE_BY_KIND: Final[Mapping[DomainProfileKind, type[BaseModel]]
             DomainProfileKind.SOFTWARE_ADVISORY: SoftwareAdvisoryFinding,
             DomainProfileKind.PERSONAL_SYNTHESIS: CrossContextKnowledgeNote,
             DomainProfileKind.MEDIA_FEEDS: MediaEpisodeSynthesisNote,
+            DomainProfileKind.SCIENTIFIC_LITERATURE: ScientificLiteratureFinding,
         }
     )
 )
@@ -392,6 +435,8 @@ _EXPECTED_RECORD_TYPE_BY_KIND: Final[Mapping[DomainProfileKind, type[BaseModel]]
 
 def _extract_record_identity_and_summary(record: DomainTypedRecord) -> tuple[str, str]:
     if isinstance(record, SoftwareAdvisoryFinding):
+        return record.finding_id, record.summary[:65_536]
+    if isinstance(record, ScientificLiteratureFinding):
         return record.finding_id, record.summary[:65_536]
     if isinstance(record, CrossContextKnowledgeNote):
         return record.note_id, record.synthesis_body[:65_536]
