@@ -9,6 +9,7 @@ from meridian.domain.bounds import (
     clamp_backoff_delay_ms,
     clamp_feed_item_limit,
     clamp_http_timeout_sec,
+    classify_bibliographic_match_bps,
 )
 
 
@@ -51,3 +52,36 @@ def test_clamp_http_timeout_sec_bounds(timeout_sec: int) -> None:
 def test_clamp_backoff_delay_ms_bounds(delay_ms: int) -> None:
     """Clamped vertical backoff delays stay within [100, 60000] milliseconds."""
     assert 100 <= clamp_backoff_delay_ms(delay_ms) <= 60_000
+
+
+def test_classify_bibliographic_match_bps_lag_and_chimera_bounds() -> None:
+    """Bibliographic match kernel tolerates <=2y lag and rejects missing-DOI/title chimeras."""
+    assert classify_bibliographic_match_bps(9_000, 1, 2, False) >= 7_250
+    assert classify_bibliographic_match_bps(9_500, 2, 0, True) == 10_000
+    assert classify_bibliographic_match_bps(4_000, 3, 0, False) == 0
+    assert classify_bibliographic_match_bps(8_500, 0, 0, False) == 0
+    assert classify_bibliographic_match_bps(4_500, 2, 0, True) == 0
+    assert classify_bibliographic_match_bps(9_200, 2, 3, True) == 0
+
+
+@given(
+    title_bps=st.integers(min_value=0, max_value=10_000),
+    authors=st.integers(min_value=0, max_value=10),
+    year_delta=st.integers(min_value=0, max_value=20),
+    has_doi=st.booleans(),
+)
+def test_hypothesis_classify_bibliographic_match_bps_invariants(
+    title_bps: int,
+    authors: int,
+    year_delta: int,
+    has_doi: bool,
+) -> None:
+    """Property: bibliographic match score stays in [0, 10000] and enforces chimera/lag laws."""
+    score = classify_bibliographic_match_bps(title_bps, authors, year_delta, has_doi)
+    assert 0 <= score <= 10_000
+    if year_delta > 2 or title_bps < 5_500:
+        assert score == 0
+    if not has_doi and (title_bps < 7_500 or authors < 1):
+        assert score == 0
+    if title_bps >= 7_500 and authors >= 1 and year_delta <= 2:
+        assert score >= 7_250

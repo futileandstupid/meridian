@@ -44,6 +44,8 @@ from mcp.types import ToolAnnotations
 from pydantic import AfterValidator, AliasChoices, BaseModel, Field
 
 from meridian.connectors import (
+    BibliographicConnectorConfig,
+    BibliographicRegistryConnector,
     FeedConnectorConfig,
     FeedPollFailure,
     FeedVerticalConnector,
@@ -53,6 +55,7 @@ from meridian.connectors import (
     PocketCastsVerticalConnector,
 )
 from meridian.domain import (
+    BoundedBackoffDelayMs,
     BoundedFeedItemLimit,
     BoundedHttpTimeoutSec,
     DomainProfileRunResult,
@@ -83,12 +86,13 @@ type ConnectorSeq = Annotated[Sequence[GuardedConnector], Field(max_length=32)]
 type GuardedSearchPort = Annotated[SearchProviderPort, InstanceGuard(SearchProviderPort)]
 
 DEFAULT_CONNECTORS_TOML_REL: Final[str] = ".meridian/connectors.toml"
-_SERVER_VERSION: Final[str] = "0.3.0"
+_SERVER_VERSION: Final[str] = "0.4.0"
 _MCP_HANDLER_TIMEOUT_SEC: Final[float] = 600.0
 _INSTRUCTIONS: Final[str] = (
     "Meridian Domain Research Profiles & Vertical Connector Hub. Exposes least-privilege "
-    "domain research profiles (software_advisory, personal_synthesis, media_feeds) and "
-    "READ_ONLY RSS/Atom/JSONFeed and PocketCasts capabilities while pruning GATED_WRITE tools."
+    "domain research profiles (software_advisory, personal_synthesis, media_feeds, "
+    "scientific_literature) and READ_ONLY syndication feed, PocketCasts, and primary "
+    "bibliographic registry capabilities while pruning GATED_WRITE tools."
 )
 _PURE_READ_ANNOTATIONS: Final[ToolAnnotations] = ToolAnnotations(
     read_only_hint=True,
@@ -137,6 +141,34 @@ class PocketCastsTomlSection(BaseModel):
     timeout_sec: BoundedHttpTimeoutSec = 15
     item_limit: BoundedFeedItemLimit = 25
     base_backoff_ms: NonNegativeInt = 250
+
+
+class BibliographicTomlSection(BaseModel):
+    """TOML configuration section for ``BibliographicRegistryConnector`` (INV-BIB-001)."""
+
+    model_config = STRICT_FROZEN_CONFIG
+
+    enabled: bool = True
+    polite_mailto: ShortText | None = None
+    timeout_sec: BoundedHttpTimeoutSec = 15
+    base_backoff_ms: BoundedBackoffDelayMs = 250
+    item_limit: BoundedFeedItemLimit = 10
+
+
+@jezz_callable
+def build_bibliographic_connector_config(
+    section: BibliographicTomlSection,
+    *,
+    corpus_namespace: IdentifierStr = "meridian_scientific_literature",
+) -> BibliographicConnectorConfig:
+    """Project ``BibliographicTomlSection`` onto clamped ``BibliographicConnectorConfig``."""
+    return BibliographicConnectorConfig.from_unclamped(
+        polite_mailto=section.polite_mailto,
+        corpus_namespace=corpus_namespace,
+        timeout_sec=section.timeout_sec,
+        item_limit=section.item_limit,
+        base_backoff_ms=section.base_backoff_ms,
+    )
 
 
 class ProfileModelOverride(BaseModel):
@@ -199,6 +231,7 @@ class MeridianConnectorsToml(BaseModel):
     bedrock: BedrockTomlSection = Field(default_factory=BedrockTomlSection)
     feeds: FeedsTomlSection = Field(default_factory=FeedsTomlSection)
     pocketcasts: PocketCastsTomlSection = Field(default_factory=PocketCastsTomlSection)
+    bibliographic: BibliographicTomlSection = Field(default_factory=BibliographicTomlSection)
     capacities: CapacitiesTomlSection = Field(default_factory=CapacitiesTomlSection)
     models: ModelsTomlSection = Field(default_factory=ModelsTomlSection)
 
@@ -215,6 +248,7 @@ class MeridianMcpDependencies(BaseModel):
     secret_provider: GuardedSecretProvider | None = Field(default=None, repr=False)
     capacities_config: CapacitiesConnectorConfig | None = None
     capacities_http_client: GuardedAsyncHttpClient | None = None
+    bibliographic_http_client: GuardedAsyncHttpClient | None = None
     synthesizer_model_override: GuardedProviderModel | None = None
     falsifier_model_override: GuardedProviderModel | None = None
 
@@ -314,6 +348,7 @@ def resolve_vertical_connectors(
         if pocketcasts_credential_uri is not None
         else toml_cfg.pocketcasts.credential_uri
     )
+    want_biblio = "bibliographic" in toml_cfg.model_fields_set and toml_cfg.bibliographic.enabled
     if not merged_feeds and pc_uri is None:
         if toml_cfg.bedrock.manifest is not None:
             _ = resolve_meridian_state_store(
@@ -321,7 +356,13 @@ def resolve_vertical_connectors(
                 toml_manifest_rel=toml_cfg.bedrock.manifest,
                 state_store_override=state_store,
             )
-        return ()
+        if not want_biblio:
+            return ()
+        return (
+            BibliographicRegistryConnector(
+                build_bibliographic_connector_config(toml_cfg.bibliographic)
+            ),
+        )
 
     active_store: OperationalStatePort = resolve_meridian_state_store(
         resolved_anchor,
@@ -349,6 +390,12 @@ def resolve_vertical_connectors(
                 p_cfg,
                 state_store=active_store,
                 secret_provider=secret_provider,
+            )
+        )
+    if want_biblio:
+        built.append(
+            BibliographicRegistryConnector(
+                build_bibliographic_connector_config(toml_cfg.bibliographic)
             )
         )
     return tuple(built)
@@ -422,6 +469,12 @@ def _build_mcp_profile_deps(
         state_store=ports.state_store,
         secret_provider=(rd.secret_provider if rd is not None else None),
         capacities_http_client=(rd.capacities_http_client if rd is not None else None),
+        bibliographic_config=(
+            build_bibliographic_connector_config(toml_cfg.bibliographic)
+            if toml_cfg.bibliographic.enabled
+            else None
+        ),
+        bibliographic_http_client=(rd.bibliographic_http_client if rd is not None else None),
         synthesizer_runtime_model=(rd.synthesizer_model_override if rd is not None else None),
         falsifier_runtime_model=(rd.falsifier_model_override if rd is not None else None),
     )

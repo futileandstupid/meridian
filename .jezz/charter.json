@@ -1,7 +1,7 @@
 {
   "charter_id": "CHR-MERIDIAN-01",
   "title": "Meridian Domain Research Agent Profiles, Least-Privilege Binder, and RSS/PocketCasts Vertical Connectors",
-  "vision": "Declarative domain research profiles, least-privilege Monty/MCP capability binder over augur and conduit, and zero-kernel-churn RSS/Atom/JSONFeed and PocketCasts read-only vertical connectors.",
+  "vision": "Declarative domain research profiles, least-privilege Monty/MCP capability binder over augur and conduit, and zero-kernel-churn RSS/Atom/JSONFeed, PocketCasts, and primary bibliographic registry read-only vertical connectors.",
   "reality_probe": {
     "detected_manifests": [
       "pyproject.toml"
@@ -42,23 +42,23 @@
   "resolutions": [
     {
       "axis": "domain_ontology",
-      "summary": "Z3-proved profile-posture, vertical read-only, feed-limit, timeout, and backoff kernels, DomainResearchProfile allowlist and rubric schemas, and typed SoftwareAdvisoryFinding, CrossContextKnowledgeNote, and MediaEpisodeSynthesisNote outputs.",
+      "summary": "Z3-proved profile-posture, vertical read-only, feed-limit, timeout, backoff, and bibliographic chimera scoring kernels, DomainResearchProfile allowlist and rubric schemas, and typed SoftwareAdvisoryFinding, CrossContextKnowledgeNote, MediaEpisodeSynthesisNote, and ScientificLiteratureFinding outputs.",
       "decided_constraints": [
-        "Z3-proved profile-posture, vertical read-only, feed-limit, timeout, and backoff kernels, DomainResearchProfile allowlist and rubric schemas, and typed SoftwareAdvisoryFinding, CrossContextKnowledgeNote, and MediaEpisodeSynthesisNote outputs."
+        "Z3-proved profile-posture, vertical read-only, feed-limit, timeout, backoff, and bibliographic chimera scoring kernels, DomainResearchProfile allowlist and rubric schemas, and typed SoftwareAdvisoryFinding, CrossContextKnowledgeNote, MediaEpisodeSynthesisNote, and ScientificLiteratureFinding outputs."
       ]
     },
     {
       "axis": "hazard_mutation_policy",
-      "summary": "Host-only pass/keychain/op/env vault URI resolution, XXE DOCTYPE/ENTITY rejection on XML feeds, global-IP SSRF checks, streamed 512 KiB caps, READ_ONLY vertical posture, and ContainedPath CLI anchors.",
+      "summary": "Host-only pass/keychain/op/env vault URI resolution, XXE DOCTYPE/ENTITY rejection on XML feeds and registry payloads, global-IP SSRF checks, streamed 512 KiB caps, READ_ONLY vertical posture, zero external bibliographic egress on personal_synthesis, and ContainedPath CLI anchors.",
       "decided_constraints": [
-        "Host-only pass/keychain/op/env vault URI resolution, XXE DOCTYPE/ENTITY rejection on XML feeds, global-IP SSRF checks, streamed 512 KiB caps, READ_ONLY vertical posture, and ContainedPath CLI anchors."
+        "Host-only pass/keychain/op/env vault URI resolution, XXE DOCTYPE/ENTITY rejection on XML feeds and registry payloads, global-IP SSRF checks, streamed 512 KiB caps, READ_ONLY vertical posture, zero external bibliographic egress on personal_synthesis, and ContainedPath CLI anchors."
       ]
     },
     {
       "axis": "scope_and_exclusions",
-      "summary": "Sequential mandate slices (domain, connectors, profiles, gateway, defense-in-depth hardening, v0.2.0 AWS bedrock runtime and Capacities OpenAPI v2 wiring, v0.2.2 layered [models] overrides and agent-turn timeout alignment, v0.2.3 multi-feed fault isolation with fail-closed security airlocks, and v0.3.0 SUPPORTED-only claim projection closure and augur v0.3.0 attribution seam adoption) inside src/meridian/.",
+      "summary": "Sequential mandate slices across domain, connectors, profiles, and gateway through v0.2.0 AWS bedrock runtime, v0.2.2 [models] overrides, v0.2.3 multi-feed fault isolation, v0.3.0 SUPPORTED-only projection and augur v0.3.0 seam, and v0.4.0 bibliographic registry verifier and scientific_literature profile inside src/meridian/.",
       "decided_constraints": [
-        "Sequential mandate slices (domain, connectors, profiles, gateway, defense-in-depth hardening, v0.2.0 AWS bedrock runtime and Capacities OpenAPI v2 wiring, v0.2.2 layered [models] overrides and agent-turn timeout alignment, v0.2.3 multi-feed fault isolation with fail-closed security airlocks, and v0.3.0 SUPPORTED-only claim projection closure and augur v0.3.0 attribution seam adoption) inside src/meridian/."
+        "Sequential mandate slices across domain, connectors, profiles, and gateway through v0.2.0 AWS bedrock runtime, v0.2.2 [models] overrides, v0.2.3 multi-feed fault isolation, v0.3.0 SUPPORTED-only projection and augur v0.3.0 seam, and v0.4.0 bibliographic registry verifier and scientific_literature profile inside src/meridian/."
       ]
     }
   ],
@@ -75,7 +75,8 @@
   },
   "scope_exclusions": [
     "Tidal OAuth/catalog connector (deferred until pulled by a downstream music project).",
-    "Mutating upstream augur research kernel or bedrock persistence port protocols."
+    "Mutating upstream augur research kernel or bedrock persistence port protocols.",
+    "Querying Google Scholar or uncurated web search indexes for bibliographic verification."
   ],
   "mandate_queue": [
     {
@@ -684,6 +685,126 @@
         "Mutating upstream augur research kernel or bedrock persistence port protocols."
       ],
       "open_ambiguities": []
+    },
+    {
+      "mandate_id": "MND-MERIDIAN-14-SCIENTIFIC-LITERATURE-V040",
+      "title": "Slice 10 — Deductive Chimera Scoring, READ_ONLY Bibliographic Registry Verifier, and Scientific Literature Profile",
+      "objective": "Prove deductive Z3 kernel classify_bibliographic_match_bps in meridian.domain.bounds, add ScientificLiteratureFinding and require_zero_unverified_secondary_citations in meridian.domain.schemas, implement READ_ONLY BibliographicRegistryConnector over Crossref, OpenAlex, arXiv, and PubMed with 3-tier OA/abstract/metadata bedrock promotion in meridian.connectors.bibliographic, register SCIENTIFIC_LITERATURE_PROFILE with zero-egress personal_synthesis isolation, add BibliographicTomlSection in meridian.gateway, and bump version to 0.4.0.",
+      "invariants": [
+        {
+          "invariant_id": "INV-023",
+          "statement": "INV-BIB-001: classify_bibliographic_match_bps deductively admits preprint-to-journal lag up to two years when title similarity and author-surname overlap meet threshold while scoring missing-DOI or low-title-similarity chimeras at zero basis points, and BibliographicRegistryConnector queries strictly curated primary registries under READ_ONLY rank zero, validate_public_feed_url SSRF guards, 512 KiB streamed caps, XXE declaration rejection, and clamped retry backoff.",
+          "verification_symbol": "meridian.domain.bounds.classify_bibliographic_match_bps"
+        },
+        {
+          "invariant_id": "INV-024",
+          "statement": "INV-BIB-002: BibliographicRegistryConnector.verify_citations executes the three-tier resolution ladder within bounded hop depth, archiving legal open-access full text as VERIFIED_PRIMARY_TEXT or official registry abstracts as VERIFIED_ABSTRACT_ONLY into bedrock while classifying abstract-less DOIs as VERIFIED_METADATA_ONLY and registry misses or chimeras as PHANTOM_OR_MISQUOTED.",
+          "verification_symbol": "meridian.connectors.bibliographic.BibliographicRegistryConnector"
+        },
+        {
+          "invariant_id": "INV-025",
+          "statement": "INV-BIB-003: SCIENTIFIC_LITERATURE_PROFILE enforces require_zero_unverified_secondary_citations and projects ScientificLiteratureFinding records, execute_domain_profile auto-injects BibliographicRegistryConnector strictly when bibliographic is in allowed_connector_ids while pruning bibliographic egress from personal_synthesis, and MeridianConnectorsToml exposes optional BibliographicTomlSection overrides.",
+          "verification_symbol": "meridian.domain.schemas.ScientificLiteratureFinding"
+        }
+      ],
+      "write_scopes": [
+        {
+          "scope_id": "scope_meridian_domain_v040",
+          "owned_files": [
+            "src/meridian/domain/__init__.py",
+            "src/meridian/domain/bounds.py",
+            "src/meridian/domain/schemas.py"
+          ],
+          "contract_symbols": [
+            "meridian.domain.bounds.classify_bibliographic_match_bps",
+            "meridian.domain.schemas.ScientificLiteratureFinding",
+            "meridian.domain.schemas.DomainRubricCriterion"
+          ],
+          "depends_on": []
+        },
+        {
+          "scope_id": "scope_meridian_connectors_v040",
+          "owned_files": [
+            "src/meridian/connectors/__init__.py",
+            "src/meridian/connectors/bibliographic.py"
+          ],
+          "contract_symbols": [
+            "meridian.connectors.bibliographic.BibliographicConnectorConfig",
+            "meridian.connectors.bibliographic.BibliographicWorkRecord",
+            "meridian.connectors.bibliographic.BibliographicRegistryConnector"
+          ],
+          "depends_on": [
+            "scope_meridian_domain_v040"
+          ]
+        },
+        {
+          "scope_id": "scope_meridian_profiles_v040",
+          "owned_files": [
+            "src/meridian/profiles/__init__.py",
+            "src/meridian/profiles/catalog.py",
+            "src/meridian/profiles/runner.py"
+          ],
+          "contract_symbols": [
+            "meridian.profiles.catalog.list_builtin_profiles",
+            "meridian.profiles.runner.evaluate_profile_rubric",
+            "meridian.profiles.runner.execute_domain_profile"
+          ],
+          "depends_on": [
+            "scope_meridian_connectors_v040",
+            "scope_meridian_domain_v040"
+          ]
+        },
+        {
+          "scope_id": "scope_meridian_gateway_v040",
+          "owned_files": [
+            ".github/workflows/jbc-gate.yml",
+            "pyproject.toml",
+            "src/meridian/gateway/__init__.py",
+            "src/meridian/gateway/cli.py",
+            "src/meridian/gateway/mcp_server.py"
+          ],
+          "contract_symbols": [
+            "meridian.gateway.mcp_server.BibliographicTomlSection",
+            "meridian.gateway.mcp_server.MeridianConnectorsToml",
+            "meridian.gateway.mcp_server.build_bibliographic_connector_config"
+          ],
+          "depends_on": [
+            "scope_meridian_connectors_v040",
+            "scope_meridian_domain_v040",
+            "scope_meridian_profiles_v040"
+          ]
+        },
+        {
+          "scope_id": "scope_v040_tests",
+          "owned_files": [
+            "tests/test_bounds.py",
+            "tests/test_domain_profiles_and_schemas.py",
+            "tests/test_gateway_cli_and_mcp.py",
+            "tests/test_profiles_and_runner.py",
+            "tests/test_vertical_connectors.py"
+          ],
+          "contract_symbols": [
+            "test_classify_bibliographic_match_bps_lag_and_chimera_bounds",
+            "test_inv_bib_003_scientific_literature_schema_and_rubric_report",
+            "test_inv_bib_001_002_bibliographic_registry_three_tier_ladder_and_airlocks",
+            "test_inv_bib_003_scientific_literature_profile_and_zero_egress_personal_privacy",
+            "test_inv_bib_003_gateway_bibliographic_toml_and_v040_parity"
+          ],
+          "depends_on": [
+            "scope_meridian_connectors_v040",
+            "scope_meridian_domain_v040",
+            "scope_meridian_gateway_v040",
+            "scope_meridian_profiles_v040"
+          ]
+        }
+      ],
+      "required_dependencies": [],
+      "consultation_targets": [],
+      "out_of_scope": [
+        "Querying Google Scholar or uncurated web search engines inside BibliographicRegistryConnector.",
+        "Mutating upstream augur research kernel or bedrock persistence port protocols."
+      ],
+      "open_ambiguities": []
     }
   ],
   "mandate_dependencies": [],
@@ -939,7 +1060,35 @@
       ],
       "escalated_triggers": [],
       "rationale": "Mandate fits within JBC-COG-006 floorplate ceilings without uncontained satellite shear."
+    },
+    {
+      "mandate_id": "MND-MERIDIAN-14-SCIENTIFIC-LITERATURE-V040",
+      "disposition": "in_package",
+      "existing_prod_modules": 16,
+      "projected_package_modules": 17,
+      "max_package_modules": 100,
+      "exceeds_package_ceiling": false,
+      "projected_compartment_modules": 5,
+      "max_compartment_modules": 35,
+      "exceeds_compartment_ceiling": false,
+      "inbound_core_importers": 13,
+      "is_zero_fan_in_satellite": false,
+      "public_api_sufficient": false,
+      "net_new_runtime_deps": [],
+      "baseline_triggers": [
+        "constrained_domain",
+        "external_boundary",
+        "universal"
+      ],
+      "mandate_triggers": [
+        "constrained_domain",
+        "external_boundary",
+        "universal",
+        "verification_suite"
+      ],
+      "escalated_triggers": [],
+      "rationale": "Mandate fits within JBC-COG-006 floorplate ceilings without uncontained satellite shear."
     }
   ],
-  "charter_seal": "sha256:f70d9b0ca2b0519f99765af9ffa01b8aa4840e42db01880944736b5a01a94423"
+  "charter_seal": "sha256:93217da7b16b8e21645523da0a2a668588d6f915bb4151bf1653c099d6b99d14"
 }

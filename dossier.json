@@ -2,7 +2,7 @@
   "mandate": {
     "mandate_id": "MND-MERIDIAN-V010",
     "title": "Meridian Domain Research Agent Profiles, Least-Privilege Binder, and RSS/PocketCasts Vertical Connectors",
-    "objective": "Declarative domain research profiles, least-privilege Monty/MCP capability binder over augur and conduit, and zero-kernel-churn RSS/Atom/JSONFeed and PocketCasts read-only vertical connectors.",
+    "objective": "Declarative domain research profiles, least-privilege Monty/MCP capability binder over augur and conduit, and zero-kernel-churn RSS/Atom/JSONFeed, PocketCasts, and primary bibliographic registry read-only vertical connectors.",
     "invariants": [
       {
         "invariant_id": "INV-001",
@@ -93,6 +93,21 @@
         "invariant_id": "INV-022",
         "statement": "INV-PIN-003: ProfileExecutionDeps accepts an optional UpstreamCitationVerifierPort and execute_domain_profile forwards citation_verifier into augur.kernel.run_epistemic_research exclusively when permitted by profile posture and connector allowlist.",
         "verification_symbol": "meridian.profiles.runner.ProfileExecutionDeps"
+      },
+      {
+        "invariant_id": "INV-023",
+        "statement": "INV-BIB-001: classify_bibliographic_match_bps deductively admits preprint-to-journal lag up to two years when title similarity and author-surname overlap meet threshold while scoring missing-DOI or low-title-similarity chimeras at zero basis points, and BibliographicRegistryConnector queries strictly curated primary registries under READ_ONLY rank zero, validate_public_feed_url SSRF guards, 512 KiB streamed caps, XXE declaration rejection, and clamped retry backoff.",
+        "verification_symbol": "meridian.domain.bounds.classify_bibliographic_match_bps"
+      },
+      {
+        "invariant_id": "INV-024",
+        "statement": "INV-BIB-002: BibliographicRegistryConnector.verify_citations executes the three-tier resolution ladder within bounded hop depth, archiving legal open-access full text as VERIFIED_PRIMARY_TEXT or official registry abstracts as VERIFIED_ABSTRACT_ONLY into bedrock while classifying abstract-less DOIs as VERIFIED_METADATA_ONLY and registry misses or chimeras as PHANTOM_OR_MISQUOTED.",
+        "verification_symbol": "meridian.connectors.bibliographic.BibliographicRegistryConnector"
+      },
+      {
+        "invariant_id": "INV-025",
+        "statement": "INV-BIB-003: SCIENTIFIC_LITERATURE_PROFILE enforces require_zero_unverified_secondary_citations and projects ScientificLiteratureFinding records, execute_domain_profile auto-injects BibliographicRegistryConnector strictly when bibliographic is in allowed_connector_ids while pruning bibliographic egress from personal_synthesis, and MeridianConnectorsToml exposes optional BibliographicTomlSection overrides.",
+        "verification_symbol": "meridian.domain.schemas.ScientificLiteratureFinding"
       }
     ],
     "write_scopes": [
@@ -116,7 +131,10 @@
           "meridian.domain.schemas.DomainProfileRunResult",
           "test_admits_profile_capability_rank_requires_allowlist_and_ceiling",
           "test_domain_research_profile_invariants_and_typed_outputs",
-          "meridian.domain.schemas.resolve_effective_profile"
+          "meridian.domain.schemas.resolve_effective_profile",
+          "meridian.domain.bounds.classify_bibliographic_match_bps",
+          "meridian.domain.schemas.ScientificLiteratureFinding",
+          "meridian.domain.schemas.DomainRubricCriterion"
         ],
         "depends_on": []
       },
@@ -124,6 +142,7 @@
         "scope_id": "scope_meridian_connectors",
         "owned_files": [
           "src/meridian/connectors/__init__.py",
+          "src/meridian/connectors/bibliographic.py",
           "src/meridian/connectors/feeds.py",
           "src/meridian/connectors/pocketcasts.py",
           "tests/test_vertical_connectors.py"
@@ -134,7 +153,10 @@
           "test_feed_xxe_ssrf_and_pocketcasts_readonly_ingest",
           "meridian.connectors.feeds.FeedPollFailure",
           "meridian.connectors.feeds.FeedIngestBatchReport",
-          "meridian.connectors.feeds.FeedLookupResult"
+          "meridian.connectors.feeds.FeedLookupResult",
+          "meridian.connectors.bibliographic.BibliographicConnectorConfig",
+          "meridian.connectors.bibliographic.BibliographicWorkRecord",
+          "meridian.connectors.bibliographic.BibliographicRegistryConnector"
         ],
         "depends_on": [
           "scope_meridian_domain"
@@ -152,11 +174,12 @@
         "contract_symbols": [
           "meridian.profiles.binder.bind_profile_capabilities",
           "meridian.profiles.catalog.list_builtin_profiles",
-          "meridian.profiles.runner.ProfileExecutionDeps",
-          "meridian.profiles.runner.compute_profile_wall_timeout_sec",
-          "meridian.profiles.runner.evaluate_profile_rubric",
           "meridian.profiles.runner.execute_domain_profile",
-          "test_least_privilege_binding_and_three_builtin_profiles"
+          "test_least_privilege_binding_and_three_builtin_profiles",
+          "meridian.profiles.runner.compute_profile_wall_timeout_sec",
+          "meridian.profiles.runner.ProfileExecutionDeps",
+          "meridian.profiles.runner.evaluate_profile_rubric",
+          "meridian.profiles.runner.project_dossier_to_domain_records"
         ],
         "depends_on": [
           "scope_meridian_connectors",
@@ -183,7 +206,9 @@
           "meridian.gateway.mcp_server.ModelsTomlSection",
           "meridian.gateway.mcp_server.MeridianConnectorsToml",
           "meridian.gateway.mcp_server.resolve_profile_with_overrides",
-          "meridian.gateway.mcp_server.McpConnectorIngestReport"
+          "meridian.gateway.mcp_server.McpConnectorIngestReport",
+          "meridian.gateway.mcp_server.BibliographicTomlSection",
+          "meridian.gateway.mcp_server.build_bibliographic_connector_config"
         ],
         "depends_on": [
           "scope_meridian_connectors",
@@ -386,27 +411,28 @@
     ]
   },
   "mutated_files": [
-    "src/meridian/domain/__init__.py",
-    "src/meridian/gateway/cli.py",
-    "src/meridian/gateway/__init__.py",
     "src/meridian/__init__.py",
-    "tests/test_bounds.py",
     "src/meridian/connectors/__init__.py",
-    "tests/test_vertical_connectors.py",
-    "src/meridian/profiles/binder.py",
-    "src/meridian/domain/schemas.py",
-    "src/meridian/profiles/runner.py",
-    "src/meridian/gateway/bedrock_runtime.py",
-    "src/meridian/gateway/mcp_server.py",
-    "tests/test_domain_profiles_and_schemas.py",
-    "src/meridian/profiles/__init__.py",
-    "src/meridian/domain/bounds.py",
+    "src/meridian/connectors/bibliographic.py",
     "src/meridian/connectors/feeds.py",
+    "src/meridian/connectors/pocketcasts.py",
+    "src/meridian/domain/__init__.py",
+    "src/meridian/domain/bounds.py",
+    "src/meridian/domain/schemas.py",
+    "src/meridian/gateway/__init__.py",
+    "src/meridian/gateway/bedrock_runtime.py",
+    "src/meridian/gateway/cli.py",
+    "src/meridian/gateway/mcp_server.py",
     "src/meridian/gateway/sealer.py",
-    "tests/test_gateway_cli_and_mcp.py",
+    "src/meridian/profiles/__init__.py",
+    "src/meridian/profiles/binder.py",
     "src/meridian/profiles/catalog.py",
+    "src/meridian/profiles/runner.py",
+    "tests/test_bounds.py",
+    "tests/test_domain_profiles_and_schemas.py",
+    "tests/test_gateway_cli_and_mcp.py",
     "tests/test_profiles_and_runner.py",
-    "src/meridian/connectors/pocketcasts.py"
+    "tests/test_vertical_connectors.py"
   ],
   "ratchet_scoped": false,
   "require_smt_verification": true,
@@ -434,10 +460,10 @@
         "member_id": ".",
         "language": "python",
         "wall_rating": "compartment_wall",
-        "module_count": 3,
+        "module_count": 4,
         "max_modules": 35,
-        "public_symbol_count": 22,
-        "breaker_count": 11,
+        "public_symbol_count": 32,
+        "breaker_count": 17,
         "topological_rank": 2,
         "redline_status": "existing"
       },
@@ -449,8 +475,8 @@
         "wall_rating": "compartment_wall",
         "module_count": 3,
         "max_modules": 35,
-        "public_symbol_count": 18,
-        "breaker_count": 15,
+        "public_symbol_count": 20,
+        "breaker_count": 17,
         "topological_rank": 3,
         "redline_status": "existing"
       },
@@ -462,8 +488,8 @@
         "wall_rating": "compartment_wall",
         "module_count": 5,
         "max_modules": 35,
-        "public_symbol_count": 28,
-        "breaker_count": 28,
+        "public_symbol_count": 30,
+        "breaker_count": 30,
         "topological_rank": 0,
         "redline_status": "existing"
       },
@@ -562,6 +588,54 @@
     ],
     "port_pins": [
       {
+        "pin_id": "meridian/connectors::in:AuthorNameSeq",
+        "room_id": "meridian/connectors",
+        "symbol_name": "AuthorNameSeq",
+        "direction": "inbound_port",
+        "has_circuit_breaker": true,
+        "redline_status": "existing"
+      },
+      {
+        "pin_id": "meridian/connectors::in:BibliographicConnectorConfig",
+        "room_id": "meridian/connectors",
+        "symbol_name": "BibliographicConnectorConfig",
+        "direction": "inbound_port",
+        "has_circuit_breaker": true,
+        "redline_status": "existing"
+      },
+      {
+        "pin_id": "meridian/connectors::in:BibliographicLookupResult",
+        "room_id": "meridian/connectors",
+        "symbol_name": "BibliographicLookupResult",
+        "direction": "inbound_port",
+        "has_circuit_breaker": true,
+        "redline_status": "existing"
+      },
+      {
+        "pin_id": "meridian/connectors::in:BibliographicRegistryConnector",
+        "room_id": "meridian/connectors",
+        "symbol_name": "BibliographicRegistryConnector",
+        "direction": "inbound_port",
+        "has_circuit_breaker": true,
+        "redline_status": "existing"
+      },
+      {
+        "pin_id": "meridian/connectors::in:BibliographicRegistryKind",
+        "room_id": "meridian/connectors",
+        "symbol_name": "BibliographicRegistryKind",
+        "direction": "inbound_port",
+        "has_circuit_breaker": true,
+        "redline_status": "existing"
+      },
+      {
+        "pin_id": "meridian/connectors::in:BibliographicWorkRecord",
+        "room_id": "meridian/connectors",
+        "symbol_name": "BibliographicWorkRecord",
+        "direction": "inbound_port",
+        "has_circuit_breaker": true,
+        "redline_status": "existing"
+      },
+      {
         "pin_id": "meridian/connectors::in:FEED_ENTRY_CONTRACT",
         "room_id": "meridian/connectors",
         "symbol_name": "FEED_ENTRY_CONTRACT",
@@ -645,6 +719,14 @@
         "pin_id": "meridian/connectors::in:GuardedStateStore",
         "room_id": "meridian/connectors",
         "symbol_name": "GuardedStateStore",
+        "direction": "inbound_port",
+        "has_circuit_breaker": true,
+        "redline_status": "existing"
+      },
+      {
+        "pin_id": "meridian/connectors::in:InvertedIndexMap",
+        "room_id": "meridian/connectors",
+        "symbol_name": "InvertedIndexMap",
         "direction": "inbound_port",
         "has_circuit_breaker": true,
         "redline_status": "existing"
@@ -738,9 +820,33 @@
         "redline_status": "existing"
       },
       {
+        "pin_id": "meridian/connectors::in:compute_title_similarity_bps",
+        "room_id": "meridian/connectors",
+        "symbol_name": "compute_title_similarity_bps",
+        "direction": "inbound_port",
+        "has_circuit_breaker": true,
+        "redline_status": "existing"
+      },
+      {
+        "pin_id": "meridian/connectors::in:count_author_surname_overlap",
+        "room_id": "meridian/connectors",
+        "symbol_name": "count_author_surname_overlap",
+        "direction": "inbound_port",
+        "has_circuit_breaker": true,
+        "redline_status": "existing"
+      },
+      {
         "pin_id": "meridian/connectors::in:parse_feed_payload",
         "room_id": "meridian/connectors",
         "symbol_name": "parse_feed_payload",
+        "direction": "inbound_port",
+        "has_circuit_breaker": true,
+        "redline_status": "existing"
+      },
+      {
+        "pin_id": "meridian/connectors::in:reconstruct_openalex_abstract",
+        "room_id": "meridian/connectors",
+        "symbol_name": "reconstruct_openalex_abstract",
         "direction": "inbound_port",
         "has_circuit_breaker": true,
         "redline_status": "existing"
@@ -757,6 +863,14 @@
         "pin_id": "meridian/domain::in:AdvisorySeverity",
         "room_id": "meridian/domain",
         "symbol_name": "AdvisorySeverity",
+        "direction": "inbound_port",
+        "has_circuit_breaker": true,
+        "redline_status": "existing"
+      },
+      {
+        "pin_id": "meridian/domain::in:BasisPointsInt",
+        "room_id": "meridian/domain",
+        "symbol_name": "BasisPointsInt",
         "direction": "inbound_port",
         "has_circuit_breaker": true,
         "redline_status": "existing"
@@ -898,6 +1012,14 @@
         "redline_status": "existing"
       },
       {
+        "pin_id": "meridian/domain::in:MAX_BIBLIO_SCORE_BPS",
+        "room_id": "meridian/domain",
+        "symbol_name": "MAX_BIBLIO_SCORE_BPS",
+        "direction": "inbound_port",
+        "has_circuit_breaker": true,
+        "redline_status": "existing"
+      },
+      {
         "pin_id": "meridian/domain::in:MAX_FEED_ITEM_LIMIT",
         "room_id": "meridian/domain",
         "symbol_name": "MAX_FEED_ITEM_LIMIT",
@@ -914,9 +1036,33 @@
         "redline_status": "existing"
       },
       {
+        "pin_id": "meridian/domain::in:MAX_PREPRINT_LAG_YEARS",
+        "room_id": "meridian/domain",
+        "symbol_name": "MAX_PREPRINT_LAG_YEARS",
+        "direction": "inbound_port",
+        "has_circuit_breaker": true,
+        "redline_status": "existing"
+      },
+      {
         "pin_id": "meridian/domain::in:MIN_BACKOFF_DELAY_MS",
         "room_id": "meridian/domain",
         "symbol_name": "MIN_BACKOFF_DELAY_MS",
+        "direction": "inbound_port",
+        "has_circuit_breaker": true,
+        "redline_status": "existing"
+      },
+      {
+        "pin_id": "meridian/domain::in:MIN_BIBLIO_TITLE_MATCH_BPS",
+        "room_id": "meridian/domain",
+        "symbol_name": "MIN_BIBLIO_TITLE_MATCH_BPS",
+        "direction": "inbound_port",
+        "has_circuit_breaker": true,
+        "redline_status": "existing"
+      },
+      {
+        "pin_id": "meridian/domain::in:MIN_DOI_TITLE_MATCH_BPS",
+        "room_id": "meridian/domain",
+        "symbol_name": "MIN_DOI_TITLE_MATCH_BPS",
         "direction": "inbound_port",
         "has_circuit_breaker": true,
         "redline_status": "existing"
@@ -949,6 +1095,14 @@
         "pin_id": "meridian/domain::in:NonEmptyProvenanceSpans",
         "room_id": "meridian/domain",
         "symbol_name": "NonEmptyProvenanceSpans",
+        "direction": "inbound_port",
+        "has_circuit_breaker": true,
+        "redline_status": "existing"
+      },
+      {
+        "pin_id": "meridian/domain::in:ScientificLiteratureFinding",
+        "room_id": "meridian/domain",
+        "symbol_name": "ScientificLiteratureFinding",
         "direction": "inbound_port",
         "has_circuit_breaker": true,
         "redline_status": "existing"
@@ -1002,6 +1156,14 @@
         "redline_status": "existing"
       },
       {
+        "pin_id": "meridian/domain::in:classify_bibliographic_match_bps",
+        "room_id": "meridian/domain",
+        "symbol_name": "classify_bibliographic_match_bps",
+        "direction": "inbound_port",
+        "has_circuit_breaker": true,
+        "redline_status": "existing"
+      },
+      {
         "pin_id": "meridian/domain::in:project_domain_record_to_envelope",
         "room_id": "meridian/domain",
         "symbol_name": "project_domain_record_to_envelope",
@@ -1021,6 +1183,14 @@
         "pin_id": "meridian/gateway::in:BedrockTomlSection",
         "room_id": "meridian/gateway",
         "symbol_name": "BedrockTomlSection",
+        "direction": "inbound_port",
+        "has_circuit_breaker": true,
+        "redline_status": "existing"
+      },
+      {
+        "pin_id": "meridian/gateway::in:BibliographicTomlSection",
+        "room_id": "meridian/gateway",
+        "symbol_name": "BibliographicTomlSection",
         "direction": "inbound_port",
         "has_circuit_breaker": true,
         "redline_status": "existing"
@@ -1274,6 +1444,14 @@
         "redline_status": "existing"
       },
       {
+        "pin_id": "meridian/gateway::in:build_bibliographic_connector_config",
+        "room_id": "meridian/gateway",
+        "symbol_name": "build_bibliographic_connector_config",
+        "direction": "inbound_port",
+        "has_circuit_breaker": true,
+        "redline_status": "existing"
+      },
+      {
         "pin_id": "meridian/gateway::in:build_capacities_connector_config",
         "room_id": "meridian/gateway",
         "symbol_name": "build_capacities_connector_config",
@@ -1442,6 +1620,14 @@
         "redline_status": "existing"
       },
       {
+        "pin_id": "meridian/profiles::in:SCIENTIFIC_LITERATURE_PROFILE",
+        "room_id": "meridian/profiles",
+        "symbol_name": "SCIENTIFIC_LITERATURE_PROFILE",
+        "direction": "inbound_port",
+        "has_circuit_breaker": true,
+        "redline_status": "existing"
+      },
+      {
         "pin_id": "meridian/profiles::in:SOFTWARE_ADVISORY_PROFILE",
         "room_id": "meridian/profiles",
         "symbol_name": "SOFTWARE_ADVISORY_PROFILE",
@@ -1572,6 +1758,24 @@
     ],
     "circuit_breakers": [
       {
+        "breaker_id": "meridian/connectors::cb:BibliographicConnectorConfig",
+        "room_id": "meridian/connectors",
+        "symbol_name": "BibliographicConnectorConfig",
+        "guard_kind": "strict_schema"
+      },
+      {
+        "breaker_id": "meridian/connectors::cb:BibliographicLookupResult",
+        "room_id": "meridian/connectors",
+        "symbol_name": "BibliographicLookupResult",
+        "guard_kind": "strict_schema"
+      },
+      {
+        "breaker_id": "meridian/connectors::cb:BibliographicWorkRecord",
+        "room_id": "meridian/connectors",
+        "symbol_name": "BibliographicWorkRecord",
+        "guard_kind": "strict_schema"
+      },
+      {
         "breaker_id": "meridian/connectors::cb:FeedConnectorConfig",
         "room_id": "meridian/connectors",
         "symbol_name": "FeedConnectorConfig",
@@ -1626,9 +1830,27 @@
         "guard_kind": "jezz_callable"
       },
       {
+        "breaker_id": "meridian/connectors::cb:compute_title_similarity_bps",
+        "room_id": "meridian/connectors",
+        "symbol_name": "compute_title_similarity_bps",
+        "guard_kind": "jezz_callable"
+      },
+      {
+        "breaker_id": "meridian/connectors::cb:count_author_surname_overlap",
+        "room_id": "meridian/connectors",
+        "symbol_name": "count_author_surname_overlap",
+        "guard_kind": "jezz_callable"
+      },
+      {
         "breaker_id": "meridian/connectors::cb:parse_feed_payload",
         "room_id": "meridian/connectors",
         "symbol_name": "parse_feed_payload",
+        "guard_kind": "jezz_callable"
+      },
+      {
+        "breaker_id": "meridian/connectors::cb:reconstruct_openalex_abstract",
+        "room_id": "meridian/connectors",
+        "symbol_name": "reconstruct_openalex_abstract",
         "guard_kind": "jezz_callable"
       },
       {
@@ -1680,6 +1902,12 @@
         "guard_kind": "strict_schema"
       },
       {
+        "breaker_id": "meridian/domain::cb:ScientificLiteratureFinding",
+        "room_id": "meridian/domain",
+        "symbol_name": "ScientificLiteratureFinding",
+        "guard_kind": "strict_schema"
+      },
+      {
         "breaker_id": "meridian/domain::cb:SoftwareAdvisoryFinding",
         "room_id": "meridian/domain",
         "symbol_name": "SoftwareAdvisoryFinding",
@@ -1716,6 +1944,12 @@
         "guard_kind": "jezz_callable"
       },
       {
+        "breaker_id": "meridian/domain::cb:classify_bibliographic_match_bps",
+        "room_id": "meridian/domain",
+        "symbol_name": "classify_bibliographic_match_bps",
+        "guard_kind": "jezz_callable"
+      },
+      {
         "breaker_id": "meridian/domain::cb:project_domain_record_to_envelope",
         "room_id": "meridian/domain",
         "symbol_name": "project_domain_record_to_envelope",
@@ -1731,6 +1965,12 @@
         "breaker_id": "meridian/gateway::cb:BedrockTomlSection",
         "room_id": "meridian/gateway",
         "symbol_name": "BedrockTomlSection",
+        "guard_kind": "strict_schema"
+      },
+      {
+        "breaker_id": "meridian/gateway::cb:BibliographicTomlSection",
+        "room_id": "meridian/gateway",
+        "symbol_name": "BibliographicTomlSection",
         "guard_kind": "strict_schema"
       },
       {
@@ -1815,6 +2055,12 @@
         "breaker_id": "meridian/gateway::cb:atomic_write_contained_text",
         "room_id": "meridian/gateway",
         "symbol_name": "atomic_write_contained_text",
+        "guard_kind": "jezz_callable"
+      },
+      {
+        "breaker_id": "meridian/gateway::cb:build_bibliographic_connector_config",
+        "room_id": "meridian/gateway",
+        "symbol_name": "build_bibliographic_connector_config",
         "guard_kind": "jezz_callable"
       },
       {
@@ -1971,9 +2217,10 @@
           "admits_vertical_readonly_rank",
           "clamp_backoff_delay_ms",
           "clamp_feed_item_limit",
-          "clamp_http_timeout_sec"
+          "clamp_http_timeout_sec",
+          "classify_bibliographic_match_bps"
         ],
-        "call_count": 20,
+        "call_count": 29,
         "has_breaker_guard": true,
         "redline_status": "existing"
       },
@@ -1982,10 +2229,11 @@
         "source_room": "meridian/gateway",
         "target_room": "meridian/connectors",
         "port_symbols": [
+          "BibliographicRegistryConnector",
           "FeedVerticalConnector",
           "PocketCastsVerticalConnector"
         ],
-        "call_count": 2,
+        "call_count": 3,
         "has_breaker_guard": true,
         "redline_status": "existing"
       },
@@ -2019,8 +2267,11 @@
         "bus_id": "meridian/profiles->meridian/connectors",
         "source_room": "meridian/profiles",
         "target_room": "meridian/connectors",
-        "port_symbols": [],
-        "call_count": 0,
+        "port_symbols": [
+          "BibliographicConnectorConfig",
+          "BibliographicRegistryConnector"
+        ],
+        "call_count": 2,
         "has_breaker_guard": true,
         "redline_status": "existing"
       },
@@ -2034,11 +2285,12 @@
           "DomainRubricAuditReport",
           "DomainRubricCriterionResult",
           "MediaEpisodeSynthesisNote",
+          "ScientificLiteratureFinding",
           "SoftwareAdvisoryFinding",
           "admits_profile_capability_rank",
           "project_domain_record_to_envelope"
         ],
-        "call_count": 10,
+        "call_count": 11,
         "has_breaker_guard": true,
         "redline_status": "existing"
       }
@@ -2236,7 +2488,7 @@
     ],
     "invariant_pins": [],
     "redlines": [],
-    "netlist_digest": "sha256:5b4527985658d22df2696923d3eb0d66d6ff0a59c315e3caaff4026c300e2e2a"
+    "netlist_digest": "sha256:f6bf93028c2954bc264e92f34d8ebaf8e696cdff2974e8f4592334134245cf02"
   },
   "inspection_report": {
     "permit_id": "PERMIT-MERIDIAN-V010",
@@ -2287,224 +2539,224 @@
         "passed": true,
         "violation_count": 0,
         "waived_count": 0,
-        "evidence_summary": "Inspected 21 unit(s) via ast_static: 0 violation(s), 0 waived."
+        "evidence_summary": "Inspected 22 unit(s) via ast_static: 0 violation(s), 0 waived."
       },
       {
         "code_id": "JBC-COG-002",
         "passed": true,
         "violation_count": 0,
         "waived_count": 0,
-        "evidence_summary": "Inspected 21 unit(s) via ast_static: 0 violation(s), 0 waived."
+        "evidence_summary": "Inspected 22 unit(s) via ast_static: 0 violation(s), 0 waived."
       },
       {
         "code_id": "JBC-COG-003",
         "passed": true,
         "violation_count": 0,
         "waived_count": 0,
-        "evidence_summary": "Inspected 21 unit(s) via module_graph: 0 violation(s), 0 waived."
+        "evidence_summary": "Inspected 22 unit(s) via module_graph: 0 violation(s), 0 waived."
       },
       {
         "code_id": "JBC-COG-004",
         "passed": true,
         "violation_count": 0,
         "waived_count": 0,
-        "evidence_summary": "Inspected 21 unit(s) via ast_static: 0 violation(s), 0 waived."
+        "evidence_summary": "Inspected 22 unit(s) via ast_static: 0 violation(s), 0 waived."
       },
       {
         "code_id": "JBC-COG-005",
         "passed": true,
         "violation_count": 0,
         "waived_count": 0,
-        "evidence_summary": "Inspected 21 unit(s) via ast_static: 0 violation(s), 0 waived."
+        "evidence_summary": "Inspected 22 unit(s) via ast_static: 0 violation(s), 0 waived."
       },
       {
         "code_id": "JBC-COG-006",
         "passed": true,
         "violation_count": 0,
         "waived_count": 0,
-        "evidence_summary": "Inspected 21 unit(s) via module_graph: 0 violation(s), 0 waived."
+        "evidence_summary": "Inspected 22 unit(s) via module_graph: 0 violation(s), 0 waived."
       },
       {
         "code_id": "JBC-DBC-001",
         "passed": true,
         "violation_count": 0,
         "waived_count": 0,
-        "evidence_summary": "Inspected 21 unit(s) via ast_static: 0 violation(s), 0 waived."
+        "evidence_summary": "Inspected 22 unit(s) via ast_static: 0 violation(s), 0 waived."
       },
       {
         "code_id": "JBC-DBC-002",
         "passed": true,
         "violation_count": 0,
         "waived_count": 0,
-        "evidence_summary": "Inspected 21 unit(s) via ast_static: 0 violation(s), 0 waived."
+        "evidence_summary": "Inspected 22 unit(s) via ast_static: 0 violation(s), 0 waived."
       },
       {
         "code_id": "JBC-DBC-003",
         "passed": true,
         "violation_count": 0,
         "waived_count": 0,
-        "evidence_summary": "Inspected 21 unit(s) via ast_static: 0 violation(s), 0 waived."
+        "evidence_summary": "Inspected 22 unit(s) via ast_static: 0 violation(s), 0 waived."
       },
       {
         "code_id": "JBC-DBC-004",
         "passed": true,
         "violation_count": 0,
         "waived_count": 0,
-        "evidence_summary": "Inspected 21 unit(s) via ast_static: 0 violation(s), 0 waived."
+        "evidence_summary": "Inspected 22 unit(s) via ast_static: 0 violation(s), 0 waived."
       },
       {
         "code_id": "JBC-DBC-005",
         "passed": true,
         "violation_count": 0,
         "waived_count": 0,
-        "evidence_summary": "Inspected 21 unit(s) via ast_static: 0 violation(s), 0 waived."
+        "evidence_summary": "Inspected 22 unit(s) via ast_static: 0 violation(s), 0 waived."
       },
       {
         "code_id": "JBC-FLT-001",
         "passed": true,
         "violation_count": 0,
         "waived_count": 0,
-        "evidence_summary": "Inspected 21 unit(s) via ast_static: 0 violation(s), 0 waived."
+        "evidence_summary": "Inspected 22 unit(s) via ast_static: 0 violation(s), 0 waived."
       },
       {
         "code_id": "JBC-FLT-002",
         "passed": true,
         "violation_count": 0,
         "waived_count": 0,
-        "evidence_summary": "Inspected 21 unit(s) via ast_static: 0 violation(s), 0 waived."
+        "evidence_summary": "Inspected 22 unit(s) via ast_static: 0 violation(s), 0 waived."
       },
       {
         "code_id": "JBC-FLT-003",
         "passed": true,
         "violation_count": 0,
         "waived_count": 0,
-        "evidence_summary": "Inspected 21 unit(s) via ast_static: 0 violation(s), 0 waived."
+        "evidence_summary": "Inspected 22 unit(s) via ast_static: 0 violation(s), 0 waived."
       },
       {
         "code_id": "JBC-FLT-004",
         "passed": true,
         "violation_count": 0,
         "waived_count": 0,
-        "evidence_summary": "Inspected 21 unit(s) via ast_static: 0 violation(s), 0 waived."
+        "evidence_summary": "Inspected 22 unit(s) via ast_static: 0 violation(s), 0 waived."
       },
       {
         "code_id": "JBC-FLT-005",
         "passed": true,
         "violation_count": 0,
         "waived_count": 0,
-        "evidence_summary": "Inspected 21 unit(s) via ast_static: 0 violation(s), 0 waived."
+        "evidence_summary": "Inspected 22 unit(s) via ast_static: 0 violation(s), 0 waived."
       },
       {
         "code_id": "JBC-FLT-006",
         "passed": true,
         "violation_count": 0,
         "waived_count": 0,
-        "evidence_summary": "Inspected 21 unit(s) via ast_static: 0 violation(s), 0 waived."
+        "evidence_summary": "Inspected 22 unit(s) via ast_static: 0 violation(s), 0 waived."
       },
       {
         "code_id": "JBC-OBS-001",
         "passed": true,
         "violation_count": 0,
         "waived_count": 0,
-        "evidence_summary": "Inspected 21 unit(s) via ast_static: 0 violation(s), 0 waived."
+        "evidence_summary": "Inspected 22 unit(s) via ast_static: 0 violation(s), 0 waived."
       },
       {
         "code_id": "JBC-OBS-002",
         "passed": true,
         "violation_count": 0,
         "waived_count": 0,
-        "evidence_summary": "Inspected 21 unit(s) via ast_static: 0 violation(s), 0 waived."
+        "evidence_summary": "Inspected 22 unit(s) via ast_static: 0 violation(s), 0 waived."
       },
       {
         "code_id": "JBC-OBS-003",
         "passed": true,
         "violation_count": 0,
         "waived_count": 0,
-        "evidence_summary": "Inspected 21 unit(s) via ast_static: 0 violation(s), 0 waived."
+        "evidence_summary": "Inspected 22 unit(s) via ast_static: 0 violation(s), 0 waived."
       },
       {
         "code_id": "JBC-SEC-001",
         "passed": true,
         "violation_count": 0,
         "waived_count": 0,
-        "evidence_summary": "Inspected 21 unit(s) via ast_static: 0 violation(s), 0 waived."
+        "evidence_summary": "Inspected 22 unit(s) via ast_static: 0 violation(s), 0 waived."
       },
       {
         "code_id": "JBC-SEC-002",
         "passed": true,
         "violation_count": 0,
         "waived_count": 0,
-        "evidence_summary": "Inspected 21 unit(s) via ast_static: 0 violation(s), 0 waived."
+        "evidence_summary": "Inspected 22 unit(s) via ast_static: 0 violation(s), 0 waived."
       },
       {
         "code_id": "JBC-SEC-003",
         "passed": true,
         "violation_count": 0,
         "waived_count": 0,
-        "evidence_summary": "Inspected 21 unit(s) via ast_static: 0 violation(s), 0 waived."
+        "evidence_summary": "Inspected 22 unit(s) via ast_static: 0 violation(s), 0 waived."
       },
       {
         "code_id": "JBC-SEC-004",
         "passed": true,
         "violation_count": 0,
         "waived_count": 0,
-        "evidence_summary": "Inspected 21 unit(s) via ast_static: 0 violation(s), 0 waived."
+        "evidence_summary": "Inspected 22 unit(s) via ast_static: 0 violation(s), 0 waived."
       },
       {
         "code_id": "JBC-SEC-005",
         "passed": true,
         "violation_count": 0,
         "waived_count": 0,
-        "evidence_summary": "Inspected 21 unit(s) via ast_static: 0 violation(s), 0 waived."
+        "evidence_summary": "Inspected 22 unit(s) via ast_static: 0 violation(s), 0 waived."
       },
       {
         "code_id": "JBC-SEC-006",
         "passed": true,
         "violation_count": 0,
         "waived_count": 0,
-        "evidence_summary": "Inspected 21 unit(s) via ast_static: 0 violation(s), 0 waived."
+        "evidence_summary": "Inspected 22 unit(s) via ast_static: 0 violation(s), 0 waived."
       },
       {
         "code_id": "JBC-VRF-001",
         "passed": true,
         "violation_count": 0,
         "waived_count": 0,
-        "evidence_summary": "Inspected 21 unit(s) via ast_static: 0 violation(s), 0 waived."
+        "evidence_summary": "Inspected 22 unit(s) via ast_static: 0 violation(s), 0 waived."
       },
       {
         "code_id": "JBC-VRF-002",
         "passed": true,
         "violation_count": 0,
         "waived_count": 0,
-        "evidence_summary": "Inspected 21 unit(s) via token_lexical: 0 violation(s), 0 waived."
+        "evidence_summary": "Inspected 22 unit(s) via token_lexical: 0 violation(s), 0 waived."
       },
       {
         "code_id": "JBC-VRF-003",
         "passed": true,
         "violation_count": 0,
         "waived_count": 0,
-        "evidence_summary": "Inspected 21 unit(s) via module_graph: 0 violation(s), 0 waived."
+        "evidence_summary": "Inspected 22 unit(s) via module_graph: 0 violation(s), 0 waived."
       },
       {
         "code_id": "JBC-VRF-004",
         "passed": true,
         "violation_count": 0,
         "waived_count": 0,
-        "evidence_summary": "Inspected 21 unit(s) via token_lexical: 0 violation(s), 0 waived."
+        "evidence_summary": "Inspected 22 unit(s) via token_lexical: 0 violation(s), 0 waived."
       },
       {
         "code_id": "JBC-VRF-005",
         "passed": true,
         "violation_count": 0,
         "waived_count": 0,
-        "evidence_summary": "Inspected 21 unit(s) via gate_attestation: 0 violation(s), 0 waived."
+        "evidence_summary": "Inspected 22 unit(s) via gate_attestation: 0 violation(s), 0 waived."
       },
       {
         "code_id": "JBC-VRF-006",
         "passed": true,
         "violation_count": 0,
         "waived_count": 0,
-        "evidence_summary": "Inspected 21 unit(s) via gate_attestation: 0 violation(s), 0 waived."
+        "evidence_summary": "Inspected 22 unit(s) via gate_attestation: 0 violation(s), 0 waived."
       }
     ],
     "findings": []
@@ -2547,10 +2799,10 @@
       "JBC-VRF-006"
     ],
     "exercised_variance_ids": [],
-    "artifact_digest": "fbeaf34f512b1ae36ee0b0e07da5a38409a9d0a41f323f83bcf37714b616ba0f",
-    "blueprint_netlist_digest": "sha256:5b4527985658d22df2696923d3eb0d66d6ff0a59c315e3caaff4026c300e2e2a",
-    "smt_proof_digest": "sha256:68e0da3e7bd9e71a7c54a6db804b3233600f6d8fc7e2658b1dacd71d2700641e",
-    "proved_deductive_count": 5,
-    "inspector_seal": "sha256:c2125b4971ebe98adfeedc0c62cd50a029991474e3e4fa032b57ff1b721638ac"
+    "artifact_digest": "e287d73b29a76047c4d549c7886dd7a4192a7f895a615dd094e478e782941567",
+    "blueprint_netlist_digest": "sha256:f6bf93028c2954bc264e92f34d8ebaf8e696cdff2974e8f4592334134245cf02",
+    "smt_proof_digest": "sha256:2818a227238aaeb9717c98b113a6b53a3864da3ea161efa298c931bf913e8694",
+    "proved_deductive_count": 6,
+    "inspector_seal": "sha256:3532541d109cd3cc6752dd2151fe21af9b42428a779fd8c847b97d20ac324c9d"
   }
 }

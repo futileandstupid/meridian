@@ -10,6 +10,7 @@ from meridian.profiles.binder import (
 from meridian.profiles.catalog import (
     MEDIA_FEEDS_PROFILE,
     PERSONAL_SYNTHESIS_PROFILE,
+    SCIENTIFIC_LITERATURE_PROFILE,
     SOFTWARE_ADVISORY_PROFILE,
     get_builtin_profile,
     list_builtin_profiles,
@@ -28,6 +29,7 @@ from meridian.profiles.runner import (
 __all__ = [
     "MEDIA_FEEDS_PROFILE",
     "PERSONAL_SYNTHESIS_PROFILE",
+    "SCIENTIFIC_LITERATURE_PROFILE",
     "SOFTWARE_ADVISORY_PROFILE",
     "BoundedProfileWallTimeoutSec",
     "ConnectorPortSeq",

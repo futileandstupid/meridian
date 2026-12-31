@@ -231,6 +231,35 @@
         "test_inv_proj_001_003_supported_only_projection_and_verifier_forwarding",
         "test_inv019_cli_and_mcp_vertical_ingest_failed_feeds_and_version"
       ]
+    },
+    {
+      "mandate_id": "MND-MERIDIAN-14-SCIENTIFIC-LITERATURE-V040",
+      "title": "Slice 10 — Deductive Chimera Scoring, READ_ONLY Bibliographic Registry Verifier, and Scientific Literature Profile",
+      "artifact_digest": "378ce272be1eb55ade04cf8b1cc662d8b7841b8a190b3d597f18eb26377b5e2d",
+      "invariants": [
+        "INV-023 (meridian.domain.bounds.classify_bibliographic_match_bps): INV-BIB-001: classify_bibliographic_match_bps deductively admits preprint-to-journal lag up to two years when title similarity and author-surname overlap meet threshold while scoring missing-DOI or low-title-similarity chimeras at zero basis points, and BibliographicRegistryConnector queries strictly curated primary registries under READ_ONLY rank zero, validate_public_feed_url SSRF guards, 512 KiB streamed caps, XXE declaration rejection, and clamped retry backoff.",
+        "INV-024 (meridian.connectors.bibliographic.BibliographicRegistryConnector): INV-BIB-002: BibliographicRegistryConnector.verify_citations executes the three-tier resolution ladder within bounded hop depth, archiving legal open-access full text as VERIFIED_PRIMARY_TEXT or official registry abstracts as VERIFIED_ABSTRACT_ONLY into bedrock while classifying abstract-less DOIs as VERIFIED_METADATA_ONLY and registry misses or chimeras as PHANTOM_OR_MISQUOTED.",
+        "INV-025 (meridian.domain.schemas.ScientificLiteratureFinding): INV-BIB-003: SCIENTIFIC_LITERATURE_PROFILE enforces require_zero_unverified_secondary_citations and projects ScientificLiteratureFinding records, execute_domain_profile auto-injects BibliographicRegistryConnector strictly when bibliographic is in allowed_connector_ids while pruning bibliographic egress from personal_synthesis, and MeridianConnectorsToml exposes optional BibliographicTomlSection overrides."
+      ],
+      "contract_symbols": [
+        "meridian.domain.bounds.classify_bibliographic_match_bps",
+        "meridian.domain.schemas.ScientificLiteratureFinding",
+        "meridian.domain.schemas.DomainRubricCriterion",
+        "meridian.connectors.bibliographic.BibliographicConnectorConfig",
+        "meridian.connectors.bibliographic.BibliographicWorkRecord",
+        "meridian.connectors.bibliographic.BibliographicRegistryConnector",
+        "meridian.profiles.catalog.list_builtin_profiles",
+        "meridian.profiles.runner.evaluate_profile_rubric",
+        "meridian.profiles.runner.execute_domain_profile",
+        "meridian.gateway.mcp_server.BibliographicTomlSection",
+        "meridian.gateway.mcp_server.MeridianConnectorsToml",
+        "meridian.gateway.mcp_server.build_bibliographic_connector_config",
+        "test_classify_bibliographic_match_bps_lag_and_chimera_bounds",
+        "test_inv_bib_003_scientific_literature_schema_and_rubric_report",
+        "test_inv_bib_001_002_bibliographic_registry_three_tier_ladder_and_airlocks",
+        "test_inv_bib_003_scientific_literature_profile_and_zero_egress_personal_privacy",
+        "test_inv_bib_003_gateway_bibliographic_toml_and_v040_parity"
+      ]
     }
   ],
   "architectural_notes": [],

@@ -13,6 +13,7 @@ from augur.domain import (
     FalsificationVerdict,
     MutationPosture,
     SynthesizedClaim,
+    UpstreamCitationStatus,
 )
 from bedrock.domain import ArtifactWriteReceipt, ProvenanceSpan, compute_sha256_hex
 from hypothesis import given
@@ -32,6 +33,7 @@ from meridian.domain.schemas import (
     DomainRubricCriterionResult,
     DomainSynthesisCoreRecord,
     MediaEpisodeSynthesisNote,
+    ScientificLiteratureFinding,
     SoftwareAdvisoryFinding,
     project_domain_record_to_envelope,
 )
@@ -588,7 +590,7 @@ def test_hypothesis_profile_rejects_same_vendor_and_empty_provenance_spans(
 def test_inv015_inv016_s3_provenance_and_builtin_daily_note_defaults() -> None:
     """Built-in profiles default to DAILY_NOTE_APPEND and DomainProfileRunResult closes on s3://."""
     profiles = list_builtin_profiles()
-    assert len(profiles) == 3
+    assert len(profiles) == 4
     for profile in profiles:
         assert profile.default_capacities_mode == CapacitiesDraftMode.DAILY_NOTE_APPEND
         assert "capacities_list_spaces" in profile.allowed_capability_names
@@ -942,3 +944,78 @@ def test_inv_proj_002_domain_run_result_zero_supported_and_verdict_closure() -> 
     )
     _assert_inv_proj_002_verdict_and_count_rejections(mixed_dossier, mixed_span)
     _ = span
+
+
+def test_inv_bib_003_scientific_literature_schema_and_rubric_report() -> None:
+    """ScientificLiteratureFinding projects to Alloy envelope and enforces secondary rubric."""
+    dossier, span = _build_fixture_dossier()
+    lit_finding = ScientificLiteratureFinding(
+        finding_id="LIT-01",
+        claim_id="CLM-01",
+        primary_doi="10.1038/s41586-026-00001-1",
+        arxiv_id="2405.12345",
+        citation_status=UpstreamCitationStatus.VERIFIED_PRIMARY_TEXT,
+        summary="Open-access full text confirms primary experimental measurement.",
+        confidence=0.96,
+        provenance_spans=(span,),
+    )
+    env = project_domain_record_to_envelope(
+        lit_finding,
+        profile_kind=DomainProfileKind.SCIENTIFIC_LITERATURE,
+    )
+    rehydrated = DomainSynthesisCoreRecord.from_core_event(env.core_event)
+    assert rehydrated.record_id == "LIT-01"
+    assert rehydrated.profile_kind == DomainProfileKind.SCIENTIFIC_LITERATURE
+
+    crit = DomainRubricCriterion(
+        criterion_id="RUB-LIT-01",
+        description="Require zero unverified secondary citations.",
+        require_zero_unverified_secondary_citations=True,
+    )
+    assert crit.require_zero_unverified_secondary_citations is True
+
+    valid_audit = DomainRubricAuditReport(
+        profile_id="scientific_literature",
+        passed=True,
+        supported_claim_count=1,
+        refuted_claim_count=0,
+        distinct_artifact_count=1,
+        unverified_secondary_citation_count=0,
+        criterion_results=(
+            DomainRubricCriterionResult(
+                criterion_id="RUB-LIT-01",
+                passed=True,
+                detail="All secondary citations verified.",
+                require_zero_unverified_secondary_citations=True,
+            ),
+        ),
+    )
+    run_res = DomainProfileRunResult(
+        profile_id="scientific_literature",
+        profile_kind=DomainProfileKind.SCIENTIFIC_LITERATURE,
+        dossier=dossier,
+        domain_records=(lit_finding,),
+        core_envelopes=(env,),
+        rubric_audit=valid_audit,
+    )
+    round_tripped = DomainProfileRunResult.model_validate_json(run_res.model_dump_json())
+    assert isinstance(round_tripped.domain_records[0], ScientificLiteratureFinding)
+    assert round_tripped.domain_records[0].primary_doi == "10.1038/s41586-026-00001-1"
+
+    with pytest.raises(ValidationError):
+        DomainRubricAuditReport(
+            profile_id="scientific_literature",
+            passed=True,
+            supported_claim_count=1,
+            refuted_claim_count=0,
+            distinct_artifact_count=1,
+            unverified_secondary_citation_count=1,
+            criterion_results=(
+                DomainRubricCriterionResult(
+                    criterion_id="RUB-LIT-01",
+                    passed=True,
+                    detail="Contradictory pass with unverified secondary citation.",
+                    require_zero_unverified_secondary_citations=True,
+                ),
+            ),
+        )

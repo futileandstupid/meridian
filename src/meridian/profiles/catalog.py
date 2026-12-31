@@ -23,12 +23,14 @@ SOFTWARE_ADVISORY_PROFILE: Final[DomainResearchProfile] = DomainResearchProfile(
         "grounded in developer syndication feeds, Firefox bookmarks, and Capacities notes."
     ),
     session_ceiling=MutationPosture.DRAFT_ONLY,
-    allowed_connector_ids=("feeds", "firefox", "capacities"),
+    allowed_connector_ids=("feeds", "firefox", "bibliographic", "capacities"),
     allowed_capability_names=(
         "feeds_fetch_items",
         "feeds_search_items",
         "firefox_search_places",
         "firefox_list_open_tabs",
+        "bibliographic_lookup_work",
+        "bibliographic_search_works",
         "capacities_list_spaces",
         "capacities_list_structures",
         "capacities_search_objects",
@@ -111,12 +113,14 @@ MEDIA_FEEDS_PROFILE: Final[DomainResearchProfile] = DomainResearchProfile(
         "listening state with syndication feeds and optional Capacities show-note drafts."
     ),
     session_ceiling=MutationPosture.DRAFT_ONLY,
-    allowed_connector_ids=("feeds", "pocketcasts", "capacities"),
+    allowed_connector_ids=("feeds", "pocketcasts", "bibliographic", "capacities"),
     allowed_capability_names=(
         "feeds_fetch_items",
         "feeds_search_items",
         "pocketcasts_list_subscriptions",
         "pocketcasts_list_episodes",
+        "bibliographic_lookup_work",
+        "bibliographic_search_works",
         "capacities_list_spaces",
         "capacities_list_structures",
         "capacities_search_objects",
@@ -145,10 +149,55 @@ MEDIA_FEEDS_PROFILE: Final[DomainResearchProfile] = DomainResearchProfile(
     ),
 )
 
+SCIENTIFIC_LITERATURE_PROFILE: Final[DomainResearchProfile] = DomainResearchProfile(
+    profile_id="scientific_literature",
+    kind=DomainProfileKind.SCIENTIFIC_LITERATURE,
+    title="Scientific Literature & Primary Registry Verification",
+    description=(
+        "Primary scholarly literature synthesis verifying DOIs, arXiv preprints, and PubMed "
+        "citations against Crossref, OpenAlex, arXiv, and PubMed with OA/abstract promotion."
+    ),
+    session_ceiling=MutationPosture.DRAFT_ONLY,
+    allowed_connector_ids=("bibliographic", "feeds", "capacities"),
+    allowed_capability_names=(
+        "bibliographic_lookup_work",
+        "bibliographic_search_works",
+        "feeds_fetch_items",
+        "feeds_search_items",
+        "capacities_list_spaces",
+        "capacities_list_structures",
+        "capacities_search_objects",
+        "capacities_read_objects",
+        "capacities_publish_draft",
+    ),
+    synthesizer_model="google:gemini-3.8-flash",
+    falsifier_model="anthropic:claude-sonnet-4-6",
+    corpus_namespace="meridian_scientific_literature",
+    max_sources=5,
+    timeout_sec=30,
+    agent_timeout_sec=120,
+    default_capacities_mode=CapacitiesDraftMode.DAILY_NOTE_APPEND,
+    rubric_criteria=(
+        DomainRubricCriterion(
+            criterion_id="primary_literature_citation_integrity",
+            description=(
+                "Requires supported claims grounded in primary or official-abstract artifacts "
+                "with zero refuted claims and zero unverified secondary citations."
+            ),
+            min_supported_claims=1,
+            min_distinct_artifacts=1,
+            min_confidence=0.65,
+            require_zero_refuted_claims=True,
+            require_zero_unverified_secondary_citations=True,
+        ),
+    ),
+)
+
 _BUILTIN_PROFILES_TUPLE: Final[tuple[DomainResearchProfile, ...]] = (
     SOFTWARE_ADVISORY_PROFILE,
     PERSONAL_SYNTHESIS_PROFILE,
     MEDIA_FEEDS_PROFILE,
+    SCIENTIFIC_LITERATURE_PROFILE,
 )
 
 _BUILTIN_PROFILES_BY_ID: Final[Mapping[str, DomainResearchProfile]] = MappingProxyType(
@@ -158,7 +207,7 @@ _BUILTIN_PROFILES_BY_ID: Final[Mapping[str, DomainResearchProfile]] = MappingPro
 
 @jezz_callable
 def list_builtin_profiles() -> tuple[DomainResearchProfile, ...]:
-    """Return the three canonical anchor ``DomainResearchProfile`` definitions."""
+    """Return the four canonical anchor ``DomainResearchProfile`` definitions."""
     return _BUILTIN_PROFILES_TUPLE
 
 

@@ -27,7 +27,12 @@ from jezz.secrets import GuardedSecretProvider
 from mcp.server.mcpserver import MCPServer
 from pydantic import BaseModel, Field
 
-from meridian.connectors import FeedVerticalConnector, GuardedAsyncHttpClient, GuardedStateStore
+from meridian.connectors import (
+    BibliographicConnectorConfig,
+    FeedVerticalConnector,
+    GuardedAsyncHttpClient,
+    GuardedStateStore,
+)
 from meridian.gateway.bedrock_runtime import (
     CapacitiesCliOverrides,
     CapacitiesTomlSection,
@@ -46,6 +51,7 @@ from meridian.gateway.mcp_server import (
     MeridianConnectorsToml,
     MeridianMcpDependencies,
     ProfileModelOverride,
+    build_bibliographic_connector_config,
     build_meridian_mcp_server,
     load_contained_connectors_toml,
     resolve_profile_with_overrides,
@@ -82,6 +88,8 @@ class MeridianCliDependencies(BaseModel):
     secret_provider: GuardedSecretProvider | None = Field(default=None, repr=False)
     capacities_config: CapacitiesConnectorConfig | None = None
     capacities_http_client: GuardedAsyncHttpClient | None = None
+    bibliographic_config: BibliographicConnectorConfig | None = None
+    bibliographic_http_client: GuardedAsyncHttpClient | None = None
     connectors: Annotated[
         tuple[GuardedConnector, ...],
         WIRE_TUPLE_VALIDATOR,
@@ -277,6 +285,15 @@ def _build_cli_profile_deps(
             secret_provider=active.secret_provider,
         )
     )
+    bib_cfg = (
+        active.bibliographic_config
+        if active.bibliographic_config is not None
+        else (
+            build_bibliographic_connector_config(toml_cfg.bibliographic)
+            if toml_cfg.bibliographic.enabled
+            else None
+        )
+    )
     return ProfileExecutionDeps(
         search_provider=search,
         artifact_lake=ports.artifact_lake,
@@ -286,6 +303,8 @@ def _build_cli_profile_deps(
         state_store=ports.state_store,
         secret_provider=active.secret_provider,
         capacities_http_client=active.capacities_http_client,
+        bibliographic_config=bib_cfg,
+        bibliographic_http_client=active.bibliographic_http_client,
         synthesizer_runtime_model=active.synthesizer_runtime_model,
         falsifier_runtime_model=active.falsifier_runtime_model,
     )
@@ -462,6 +481,7 @@ def _handle_mcp(
             secret_provider=deps.secret_provider,
             capacities_config=deps.capacities_config,
             capacities_http_client=deps.capacities_http_client,
+            bibliographic_http_client=deps.bibliographic_http_client,
             synthesizer_model_override=deps.synthesizer_runtime_model,
             falsifier_model_override=deps.falsifier_runtime_model,
         )
