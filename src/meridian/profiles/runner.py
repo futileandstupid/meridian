@@ -13,12 +13,21 @@ from augur.connectors import (
 )
 from augur.domain import (
     ClaimDisposition,
+    ConnectorPort,
     EpistemicDossier,
     SearchProviderPort,
     SynthesizedClaim,
+    UpstreamCitationVerifierPort,
+    admits_claim_for_projection,
+    claim_disposition_to_rank,
     posture_to_rank,
 )
-from augur.kernel import ResearchRunConfig, run_epistemic_research
+from augur.kernel import (
+    ResearchRunConfig,
+    has_verified_primary_or_abstract_claim_span,
+    is_secondary_direct_quote_claim,
+    run_epistemic_research,
+)
 from bedrock.domain import ArtifactLakePort, HybridIndexPort
 from jezz.agents.providers import GuardedProviderModel
 from jezz.guards import (
@@ -59,6 +68,10 @@ from meridian.profiles.binder import (
 type GuardedSearchProvider = Annotated[SearchProviderPort, InstanceGuard(SearchProviderPort)]
 type GuardedArtifactLake = Annotated[ArtifactLakePort, InstanceGuard(ArtifactLakePort)]
 type GuardedHybridIndex = Annotated[HybridIndexPort, InstanceGuard(HybridIndexPort)]
+type GuardedCitationVerifier = Annotated[
+    UpstreamCitationVerifierPort,
+    InstanceGuard(UpstreamCitationVerifierPort),
+]
 type BoundedProfileWallTimeoutSec = Annotated[FiniteFloat, Field(ge=1.0, le=600.0)]
 
 _MAX_PROFILE_WALL_TIMEOUT_SEC: Final[float] = 600.0
@@ -125,6 +138,7 @@ class ProfileExecutionDeps(BaseModel):
     capacities_http_client: GuardedAsyncHttpClient | None = None
     synthesizer_runtime_model: GuardedProviderModel | None = None
     falsifier_runtime_model: GuardedProviderModel | None = None
+    citation_verifier: GuardedCitationVerifier | None = None
 
 
 def _evaluate_single_criterion(
@@ -169,6 +183,17 @@ def _evaluate_single_criterion(
     )
 
 
+def _is_claim_admitted_for_projection(
+    claim: SynthesizedClaim,
+    outcome: ClaimDisposition,
+) -> bool:
+    return admits_claim_for_projection(
+        claim_disposition_to_rank(outcome),
+        is_secondary_direct_quote_claim(claim),
+        has_verified_primary_or_abstract_claim_span(claim),
+    )
+
+
 def _partition_verdict_claims(
     dossier: EpistemicDossier,
 ) -> tuple[list[SynthesizedClaim], list[SynthesizedClaim]]:
@@ -183,7 +208,7 @@ def _partition_verdict_claims(
                 f"for claim_id '{claim.claim_id}' (INV-011)."
             )
             raise ValueError(msg)
-        if verdict.outcome == ClaimDisposition.SUPPORTED:
+        if _is_claim_admitted_for_projection(claim, verdict.outcome):
             supported.append(claim)
         elif verdict.outcome == ClaimDisposition.REFUTED:
             refuted.append(claim)
@@ -282,10 +307,11 @@ def project_dossier_to_domain_records(
     profile: DomainResearchProfile,
     dossier: EpistemicDossier,
 ) -> tuple[DomainTypedRecord, ...]:
-    """Project verified ``EpistemicDossier`` claims onto typed domain output records (INV-003)."""
+    """Project admitted ``ClaimDisposition.SUPPORTED`` dossier claims onto typed records."""
+    admitted_claims, _ = _partition_verdict_claims(dossier)
     return tuple(
         _project_single_claim_record(profile, dossier, claim, idx)
-        for idx, claim in enumerate(dossier.claims)
+        for idx, claim in enumerate(admitted_claims)
     )
 
 
@@ -381,6 +407,53 @@ async def _maybe_publish_capacities_draft(
     return False, receipt
 
 
+def _resolve_permitted_citation_verifier(
+    profile: DomainResearchProfile,
+    deps: ProfileExecutionDeps,
+) -> UpstreamCitationVerifierPort | None:
+    ceiling_rank = posture_to_rank(profile.session_ceiling)
+    allowed_cids = frozenset(profile.allowed_connector_ids)
+    if deps.citation_verifier is not None:
+        verifier = deps.citation_verifier
+        is_allowed = (
+            verifier.connector_id in allowed_cids if isinstance(verifier, ConnectorPort) else True
+        )
+        return verifier if admits_profile_capability_rank(ceiling_rank, 0, is_allowed) else None
+    for conn in deps.connectors:
+        if isinstance(conn, UpstreamCitationVerifierPort) and admits_profile_capability_rank(
+            ceiling_rank,
+            0,
+            conn.connector_id in allowed_cids,
+        ):
+            return conn
+    return None
+
+
+async def _invoke_augur_research(
+    run_cfg: ResearchRunConfig,
+    deps: ProfileExecutionDeps,
+    active_verifier: UpstreamCitationVerifierPort | None,
+) -> EpistemicDossier:
+    if active_verifier is not None:
+        return await run_epistemic_research(
+            run_cfg,
+            search_provider=deps.search_provider,
+            artifact_lake=deps.artifact_lake,
+            hybrid_index=deps.hybrid_index,
+            synthesizer_runtime_model=deps.synthesizer_runtime_model,
+            falsifier_runtime_model=deps.falsifier_runtime_model,
+            citation_verifier=active_verifier,
+        )
+    return await run_epistemic_research(
+        run_cfg,
+        search_provider=deps.search_provider,
+        artifact_lake=deps.artifact_lake,
+        hybrid_index=deps.hybrid_index,
+        synthesizer_runtime_model=deps.synthesizer_runtime_model,
+        falsifier_runtime_model=deps.falsifier_runtime_model,
+    )
+
+
 async def _run_and_project_domain_profile(
     profile: DomainResearchProfile,
     request: ProfileExecutionRequest,
@@ -396,14 +469,8 @@ async def _run_and_project_domain_profile(
         timeout_sec=profile.timeout_sec,
         agent_timeout_sec=profile.agent_timeout_sec,
     )
-    dossier = await run_epistemic_research(
-        run_cfg,
-        search_provider=deps.search_provider,
-        artifact_lake=deps.artifact_lake,
-        hybrid_index=deps.hybrid_index,
-        synthesizer_runtime_model=deps.synthesizer_runtime_model,
-        falsifier_runtime_model=deps.falsifier_runtime_model,
-    )
+    active_verifier = _resolve_permitted_citation_verifier(profile, deps)
+    dossier = await _invoke_augur_research(run_cfg, deps, active_verifier)
     rubric_audit = evaluate_profile_rubric(profile, dossier)
     if request.require_rubric_pass and not rubric_audit.passed:
         failed_ids = ", ".join(

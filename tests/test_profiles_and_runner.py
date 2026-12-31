@@ -16,26 +16,33 @@ from augur.connectors import (
 from augur.domain import (
     MAX_AGENT_TURN_TIMEOUT_SEC,
     MIN_AGENT_TURN_TIMEOUT_SEC,
+    AttributionKind,
     BoundConnectorCapability,
+    BoundedCitationHopDepth,
     BoundedHttpTimeoutSec,
     BoundedIngestBatchLimit,
+    CitationVerificationOutput,
     ClaimDisposition,
     ConnectorCapabilitySpec,
     ConnectorPort,
     EpistemicDossier,
+    ExternalCitationRef,
     FalsificationVerdict,
     FetchedDocument,
     MutationPosture,
     SearchQuery,
     SearchResultItem,
     SynthesizedClaim,
+    UpstreamCitationStatus,
     posture_to_rank,
 )
 from augur.kernel import ResearchRunConfig, run_epistemic_research
 from bedrock.domain import (
+    ArtifactLakePort,
     ArtifactWriteReceipt,
     BoundedSearchTopK,
     EmbeddingVectorTuple,
+    HybridIndexPort,
     HybridSearchHit,
     IndexedPassage,
     ProvenanceSpan,
@@ -48,6 +55,8 @@ from hypothesis import strategies as st
 from jezz.guards import ContainedPath, FiniteFloat, IdentifierStr, NonNegativeInt, ShortText
 from jezz.secrets import DEFAULT_AGENT_REASON
 from pydantic import SecretStr
+from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart
+from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.models.test import TestModel
 
 import meridian.profiles.runner as runner_mod
@@ -227,6 +236,40 @@ class _InMemoryHybridIndex:
             )
             for p in matched
         )
+
+
+def _build_anchor_synth_model(
+    claim_id: str,
+    doc_text: str,
+    confidence: float = 0.92,
+) -> FunctionModel:
+    def _synth_fn(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        prompt_str = " ".join(str(m) for m in messages)
+        psg_id = next(
+            part.removeprefix("passage_id=")
+            for part in prompt_str.split()
+            if part.startswith("passage_id=")
+        )
+        return ModelResponse(
+            parts=[
+                ToolCallPart(
+                    tool_name=info.output_tools[0].name,
+                    args={
+                        "claims": [
+                            {
+                                "claim_id": claim_id,
+                                "statement": doc_text,
+                                "confidence": confidence,
+                                "passage_id": psg_id,
+                                "verbatim_anchors": [doc_text],
+                            }
+                        ]
+                    },
+                )
+            ]
+        )
+
+    return FunctionModel(_synth_fn)
 
 
 def _spec(
@@ -437,25 +480,7 @@ async def test_execute_all_three_profiles_dry_run_and_applied_capacities(tmp_pat
         "Critical CVE-2026-4242 memory corruption in libexample < 2.4.1 requires immediate "
         "upgrade to 2.4.1 across production services."
     )
-    expected_receipt = lake.put_blob(doc_text.encode("utf-8"), media_type="text/plain")
-    span = ProvenanceSpan(
-        artifact_uri=expected_receipt.artifact_uri,
-        artifact_sha256=expected_receipt.sha256_hex,
-        start_byte=0,
-        end_byte=expected_receipt.size_bytes,
-    )
-    synth_model = TestModel(
-        custom_output_args={
-            "claims": [
-                {
-                    "claim_id": "clm-adv-1",
-                    "statement": doc_text,
-                    "confidence": 0.92,
-                    "provenance_spans": [span.model_dump()],
-                }
-            ]
-        }
-    )
+    synth_model = _build_anchor_synth_model("clm-adv-1", doc_text, confidence=0.92)
     falsifier_ok = TestModel(
         custom_output_args={
             "outcome": "supported",
@@ -519,7 +544,7 @@ async def _assert_applied_capacities_and_rubric_rejection(
     lake: LocalCasArtifactLake,
     state_store: LocalSqliteStateStore,
     search: _HermeticSearchProvider,
-    synth_model: TestModel,
+    synth_model: FunctionModel,
     falsifier_ok: TestModel,
 ) -> None:
     def _cap_handler(request: httpx.Request) -> httpx.Response:
@@ -769,25 +794,7 @@ async def test_inv016_builtin_profiles_daily_note_default_and_capacities_v2_mode
     lake = LocalCasArtifactLake(ContainedPath.from_parts(tmp_path, "inv016_lake"))
     state_store = LocalSqliteStateStore(ContainedPath.from_parts(tmp_path, "inv016_state.db"))
     doc_text = "Critical CVE-2026-7711 advisory in transport framing layer < 3.1.0."
-    rec = lake.put_blob(doc_text.encode("utf-8"), media_type="text/plain")
-    span = ProvenanceSpan(
-        artifact_uri=rec.artifact_uri,
-        artifact_sha256=rec.sha256_hex,
-        start_byte=0,
-        end_byte=rec.size_bytes,
-    )
-    synth_model = TestModel(
-        custom_output_args={
-            "claims": [
-                {
-                    "claim_id": "clm-v2-1",
-                    "statement": doc_text,
-                    "confidence": 0.94,
-                    "provenance_spans": [span.model_dump()],
-                }
-            ]
-        }
-    )
+    synth_model = _build_anchor_synth_model("clm-v2-1", doc_text, confidence=0.94)
     falsifier_ok = TestModel(
         custom_output_args={
             "outcome": "supported",
@@ -871,25 +878,7 @@ async def test_inv018_runner_forwards_agent_timeout_and_aligns_outer_deadline(
     """execute_domain_profile forwards agent_timeout_sec and aligns outer asyncio.timeout."""
     lake = LocalCasArtifactLake(ContainedPath.from_parts(tmp_path, "inv018_lake"))
     doc_text = "Critical CVE-2026-3131 advisory verified under extended agent timeout."
-    rec = lake.put_blob(doc_text.encode("utf-8"), media_type="text/plain")
-    span = ProvenanceSpan(
-        artifact_uri=rec.artifact_uri,
-        artifact_sha256=rec.sha256_hex,
-        start_byte=0,
-        end_byte=rec.size_bytes,
-    )
-    synth_model = TestModel(
-        custom_output_args={
-            "claims": [
-                {
-                    "claim_id": "clm-018-1",
-                    "statement": doc_text,
-                    "confidence": 0.95,
-                    "provenance_spans": [span.model_dump()],
-                }
-            ]
-        }
-    )
+    synth_model = _build_anchor_synth_model("clm-018-1", doc_text, confidence=0.95)
     falsifier_ok = TestModel(
         custom_output_args={
             "outcome": "supported",
@@ -905,7 +894,7 @@ async def test_inv018_runner_forwards_agent_timeout_and_aligns_outer_deadline(
         search_provider: _HermeticSearchProvider,
         artifact_lake: LocalCasArtifactLake,
         hybrid_index: _InMemoryHybridIndex,
-        synthesizer_runtime_model: TestModel | None = None,
+        synthesizer_runtime_model: FunctionModel | TestModel | None = None,
         falsifier_runtime_model: TestModel | None = None,
     ) -> EpistemicDossier:
         captured_configs.append(cfg)
@@ -977,3 +966,350 @@ def test_hypothesis_inv018_profile_wall_deadline_alignment(
     actual = compute_profile_wall_timeout_sec(effective)
     assert actual == expected
     assert float(agent_timeout) <= actual <= 600.0
+
+
+def _build_dispositions_dossier(
+    dispositions: Sequence[ClaimDisposition],
+) -> EpistemicDossier:
+    blob = b"Archived advisory evidence covering multiple synthesized claims."
+    sha = compute_sha256_hex(blob)
+    receipt = ArtifactWriteReceipt(
+        artifact_uri=f"cas://sha256/{sha}",
+        sha256_hex=sha,
+        size_bytes=len(blob),
+        media_type="text/plain",
+    )
+    span = ProvenanceSpan(
+        artifact_uri=receipt.artifact_uri,
+        artifact_sha256=sha,
+        start_byte=0,
+        end_byte=len(blob),
+    )
+    claims = tuple(
+        SynthesizedClaim(
+            claim_id=f"clm-p-{idx}",
+            statement=f"Advisory claim {idx} verified against blob.",
+            confidence=0.9,
+            provenance_spans=(span,),
+        )
+        for idx in range(len(dispositions))
+    )
+    verdicts = tuple(
+        FalsificationVerdict(
+            claim_id=f"clm-p-{idx}",
+            reviewer_model="anthropic:claude-sonnet-4-6",
+            outcome=disp,
+            rationale=f"Verdict {disp.value}.",
+        )
+        for idx, disp in enumerate(dispositions)
+    )
+    return EpistemicDossier(
+        dossier_id="dos_prop_proj_001",
+        query="Hypothesis projection closure",
+        synthesizer_model="google:gemini-3.8-flash",
+        falsifier_model="anthropic:claude-sonnet-4-6",
+        archived_artifacts=(receipt,),
+        claims=claims,
+        verdicts=verdicts,
+    )
+
+
+@given(
+    dispositions=st.lists(
+        st.sampled_from(
+            (
+                ClaimDisposition.SUPPORTED,
+                ClaimDisposition.CONTESTED,
+                ClaimDisposition.REFUTED,
+            )
+        ),
+        min_size=1,
+        max_size=8,
+    )
+)
+def test_hypothesis_inv_proj_001_zero_contested_or_refuted_leakage(
+    dispositions: list[ClaimDisposition],
+) -> None:
+    """Property: project_dossier_to_domain_records projects strictly SUPPORTED claims."""
+    dossier = _build_dispositions_dossier(dispositions)
+    expected_ids = [
+        f"clm-p-{idx}"
+        for idx, disp in enumerate(dispositions)
+        if disp == ClaimDisposition.SUPPORTED
+    ]
+    for profile in list_builtin_profiles():
+        audit = evaluate_profile_rubric(profile, dossier)
+        projected = project_dossier_to_domain_records(profile, dossier)
+        assert audit.supported_claim_count == len(expected_ids)
+        assert len(projected) == audit.supported_claim_count
+        assert [rec.claim_id for rec in projected] == expected_ids
+
+
+def _assert_secondary_quote_projection_alignment() -> None:
+    sec_blob = b'Review article states: according to Smith (2024), "exact primary finding" holds.'
+    pri_blob = b'Primary paper text: "exact primary finding" confirmed experimentally.'
+    sec_sha = compute_sha256_hex(sec_blob)
+    pri_sha = compute_sha256_hex(pri_blob)
+    sec_rec = ArtifactWriteReceipt(
+        artifact_uri=f"cas://sha256/{sec_sha}",
+        sha256_hex=sec_sha,
+        size_bytes=len(sec_blob),
+        media_type="text/plain",
+    )
+    pri_rec = ArtifactWriteReceipt(
+        artifact_uri=f"cas://sha256/{pri_sha}",
+        sha256_hex=pri_sha,
+        size_bytes=len(pri_blob),
+        media_type="text/plain",
+    )
+    sec_span = ProvenanceSpan(
+        artifact_uri=sec_rec.artifact_uri,
+        artifact_sha256=sec_sha,
+        start_byte=0,
+        end_byte=len(sec_blob),
+    )
+    pri_span = ProvenanceSpan(
+        artifact_uri=pri_rec.artifact_uri,
+        artifact_sha256=pri_sha,
+        start_byte=0,
+        end_byte=len(pri_blob),
+    )
+    unverified_ref = ExternalCitationRef(
+        ref_id="ref-unverified",
+        raw_citation_text="Smith (2024)",
+        status=UpstreamCitationStatus.UNVERIFIED_HEARSAY,
+    )
+    verified_ref = ExternalCitationRef(
+        ref_id="ref-verified",
+        raw_citation_text="Smith (2024)",
+        status=UpstreamCitationStatus.VERIFIED_ABSTRACT_ONLY,
+        resolved_artifact_uri=pri_rec.artifact_uri,
+        resolved_artifact_sha256=pri_sha,
+    )
+    dossier = EpistemicDossier(
+        dossier_id="dos_sec_quote",
+        query="Secondary quote span admission alignment",
+        synthesizer_model="google:gemini-3.8-flash",
+        falsifier_model="anthropic:claude-sonnet-4-6",
+        archived_artifacts=(sec_rec, pri_rec),
+        claims=(
+            SynthesizedClaim(
+                claim_id="clm-hearsay",
+                statement='According to Smith (2024), "exact primary finding" holds.',
+                confidence=0.91,
+                provenance_spans=(sec_span,),
+                attribution_kind=AttributionKind.SECONDARY_HEARSAY,
+                cited_external_refs=(unverified_ref,),
+            ),
+            SynthesizedClaim(
+                claim_id="clm-verified-quote",
+                statement='According to Smith (2024), "exact primary finding" holds.',
+                confidence=0.93,
+                provenance_spans=(sec_span, pri_span),
+                attribution_kind=AttributionKind.SECONDARY_HEARSAY,
+                cited_external_refs=(verified_ref,),
+            ),
+        ),
+        verdicts=(
+            FalsificationVerdict(
+                claim_id="clm-hearsay",
+                reviewer_model="anthropic:claude-sonnet-4-6",
+                outcome=ClaimDisposition.SUPPORTED,
+                rationale="Reviewer supported before hearsay admission check.",
+            ),
+            FalsificationVerdict(
+                claim_id="clm-verified-quote",
+                reviewer_model="anthropic:claude-sonnet-4-6",
+                outcome=ClaimDisposition.SUPPORTED,
+                rationale="Backed by archived abstract span.",
+            ),
+        ),
+    )
+    audit = evaluate_profile_rubric(SOFTWARE_ADVISORY_PROFILE, dossier)
+    records = project_dossier_to_domain_records(SOFTWARE_ADVISORY_PROFILE, dossier)
+    assert audit.supported_claim_count == 1
+    assert [r.claim_id for r in records] == ["clm-verified-quote"]
+
+
+class _PureCitationVerifier:
+    """Pure UpstreamCitationVerifierPort (non-ConnectorPort) double with LCOM4 == 1."""
+
+    def __init__(self) -> None:
+        self._calls: int = 0
+
+    async def verify_citations(
+        self,
+        citations: tuple[ExternalCitationRef, ...],
+        artifact_lake: ArtifactLakePort,
+        hybrid_index: HybridIndexPort,
+        *,
+        max_hop_depth: BoundedCitationHopDepth = 1,
+    ) -> CitationVerificationOutput:
+        _ = (hybrid_index, max_hop_depth)
+        self._calls += 1
+        primary_bytes = b'Official abstract confirms "exact primary finding" in 2024.'
+        rec = artifact_lake.put_blob(primary_bytes, media_type="text/plain")
+        resolved = tuple(
+            ref.model_copy(
+                update={
+                    "status": UpstreamCitationStatus.VERIFIED_ABSTRACT_ONLY,
+                    "resolved_artifact_uri": rec.artifact_uri,
+                    "resolved_artifact_sha256": rec.sha256_hex,
+                }
+            )
+            for ref in citations
+        )
+        return resolved, (rec,), ()
+
+
+class _ConnectorCitationVerifier(_StubConnector):
+    """Dual ConnectorPort + UpstreamCitationVerifierPort spy with LCOM4 == 1."""
+
+    async def verify_citations(
+        self,
+        citations: tuple[ExternalCitationRef, ...],
+        artifact_lake: ArtifactLakePort,
+        hybrid_index: HybridIndexPort,
+        *,
+        max_hop_depth: BoundedCitationHopDepth = 1,
+    ) -> CitationVerificationOutput:
+        _ = (self._state, hybrid_index, max_hop_depth)
+        primary_bytes = b'Official abstract confirms "exact primary finding" in 2024.'
+        rec = artifact_lake.put_blob(primary_bytes, media_type="text/plain")
+        resolved = tuple(
+            ref.model_copy(
+                update={
+                    "status": UpstreamCitationStatus.VERIFIED_ABSTRACT_ONLY,
+                    "resolved_artifact_uri": rec.artifact_uri,
+                    "resolved_artifact_sha256": rec.sha256_hex,
+                }
+            )
+            for ref in citations
+        )
+        return resolved, (rec,), ()
+
+
+def _build_hearsay_quote_synth_model(doc_body: str) -> FunctionModel:
+    def _synth_fn(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        prompt_str = " ".join(str(m) for m in messages)
+        token = next(
+            part.removeprefix("passage_id=")
+            for part in prompt_str.split()
+            if part.startswith("passage_id=")
+        )
+        return ModelResponse(
+            parts=[
+                ToolCallPart(
+                    tool_name=info.output_tools[0].name,
+                    args={
+                        "claims": [
+                            {
+                                "claim_id": "clm-ext-1",
+                                "statement": doc_body,
+                                "confidence": 0.9,
+                                "passage_id": token,
+                                "verbatim_anchors": [doc_body],
+                                "attribution_kind": "secondary_hearsay",
+                                "cited_external_refs": [
+                                    {
+                                        "ref_id": "ref-smith-24",
+                                        "raw_citation_text": "Smith (2024)",
+                                    }
+                                ],
+                            }
+                        ]
+                    },
+                )
+            ]
+        )
+
+    return FunctionModel(_synth_fn)
+
+
+async def test_inv_proj_001_003_supported_only_projection_and_verifier_forwarding(
+    tmp_path: Path,
+) -> None:
+    """Runner filters non-admitted claims, allows 0-record diagnostic runs, and wires verifier."""
+    _assert_secondary_quote_projection_alignment()
+    lake = LocalCasArtifactLake(ContainedPath.from_parts(tmp_path, "proj_lake"))
+    doc_body = 'Advisory review: according to Smith (2024), "exact primary finding" applies.'
+    synth_fn = _build_hearsay_quote_synth_model(doc_body)
+    falsifier_ok = TestModel(
+        custom_output_args={
+            "outcome": "supported",
+            "rationale": "Verified.",
+            "contradicting_spans": [],
+        }
+    )
+    verifier = _ConnectorCitationVerifier(
+        "feeds",
+        (_spec("feeds", "feeds_fetch_items", MutationPosture.READ_ONLY),),
+    )
+    search = _HermeticSearchProvider("https://feeds.example.com/review", "Review", doc_body)
+
+    admitted_res = await execute_domain_profile(
+        SOFTWARE_ADVISORY_PROFILE,
+        ProfileExecutionRequest(query="Verify quote", dossier_id="dos_admitted_ver"),
+        deps=ProfileExecutionDeps(
+            search_provider=search,
+            artifact_lake=lake,
+            hybrid_index=_InMemoryHybridIndex(),
+            synthesizer_runtime_model=synth_fn,
+            falsifier_runtime_model=falsifier_ok,
+            citation_verifier=verifier,
+        ),
+    )
+    assert admitted_res.rubric_audit.passed is True
+    assert len(admitted_res.domain_records) == 1
+
+    pure_res = await execute_domain_profile(
+        PERSONAL_SYNTHESIS_PROFILE,
+        ProfileExecutionRequest(query="Pure protocol verifier", dossier_id="dos_pure_ver"),
+        deps=ProfileExecutionDeps(
+            search_provider=search,
+            artifact_lake=lake,
+            hybrid_index=_InMemoryHybridIndex(),
+            synthesizer_runtime_model=synth_fn,
+            falsifier_runtime_model=falsifier_ok,
+            citation_verifier=_PureCitationVerifier(),
+        ),
+    )
+    assert pure_res.rubric_audit.passed is True
+    assert len(pure_res.domain_records) == 1
+
+    fleet_res = await execute_domain_profile(
+        SOFTWARE_ADVISORY_PROFILE,
+        ProfileExecutionRequest(query="Connector-discovered verifier", dossier_id="dos_fleet_ver"),
+        deps=ProfileExecutionDeps(
+            search_provider=search,
+            artifact_lake=lake,
+            hybrid_index=_InMemoryHybridIndex(),
+            connectors=(verifier,),
+            synthesizer_runtime_model=synth_fn,
+            falsifier_runtime_model=falsifier_ok,
+        ),
+    )
+    assert fleet_res.rubric_audit.passed is True
+    assert len(fleet_res.domain_records) == 1
+
+    pruned_res = await execute_domain_profile(
+        PERSONAL_SYNTHESIS_PROFILE,
+        ProfileExecutionRequest(
+            query="Private run must prune unallowed verifier",
+            dossier_id="dos_pruned_ver",
+            require_rubric_pass=False,
+        ),
+        deps=ProfileExecutionDeps(
+            search_provider=search,
+            artifact_lake=lake,
+            hybrid_index=_InMemoryHybridIndex(),
+            synthesizer_runtime_model=synth_fn,
+            falsifier_runtime_model=falsifier_ok,
+            citation_verifier=verifier,
+        ),
+    )
+    assert pruned_res.rubric_audit.passed is False
+    assert pruned_res.rubric_audit.supported_claim_count == 0
+    assert pruned_res.domain_records == ()
+    assert pruned_res.core_envelopes == ()
+    assert pruned_res.dossier.verdicts[0].outcome == ClaimDisposition.CONTESTED

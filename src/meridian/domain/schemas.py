@@ -20,6 +20,7 @@ from augur.connectors import CapacitiesDraftMode, CapacitiesDraftPublishReceipt
 from augur.domain import (
     BoundedAgentTurnTimeoutSec,
     CapabilityToolName,
+    ClaimDisposition,
     ConfidenceScore,
     EpistemicDossier,
     MutationPosture,
@@ -445,7 +446,7 @@ def project_domain_record_to_envelope(
 def _verify_record_against_dossier(
     record: DomainTypedRecord,
     expected_cls: type[BaseModel],
-    claim_ids: set[str],
+    verdicts_by_claim: Mapping[str, ClaimDisposition],
     artifacts_by_uri: Mapping[str, ArtifactWriteReceipt],
 ) -> None:
     if not isinstance(record, expected_cls):
@@ -455,8 +456,15 @@ def _verify_record_against_dossier(
         )
         raise ValueError(msg)
     record_id, _ = _extract_record_identity_and_summary(record)
-    if record.claim_id not in claim_ids:
+    outcome = verdicts_by_claim.get(record.claim_id)
+    if outcome is None:
         msg = f"Domain record '{record_id}' cites unknown dossier claim_id '{record.claim_id}'."
+        raise ValueError(msg)
+    if outcome != ClaimDisposition.SUPPORTED:
+        msg = (
+            f"Domain record '{record_id}' cites non-supported dossier claim_id "
+            f"'{record.claim_id}' (outcome='{outcome}') (INV-PROJ-002)."
+        )
         raise ValueError(msg)
     for span in record.provenance_spans:
         archived = artifacts_by_uri.get(span.artifact_uri)
@@ -480,6 +488,22 @@ def _verify_record_against_dossier(
             raise ValueError(msg)
 
 
+def _assert_run_result_record_cardinality(result: DomainProfileRunResult) -> None:
+    if result.rubric_audit.passed and not result.domain_records:
+        msg = (
+            "DomainProfileRunResult with rubric_audit.passed=True requires at least one "
+            "projected domain record (INV-PROJ-002)."
+        )
+        raise ValueError(msg)
+    if len(result.domain_records) != result.rubric_audit.supported_claim_count:
+        msg = (
+            f"DomainProfileRunResult len(domain_records) ({len(result.domain_records)}) "
+            "mismatches rubric_audit.supported_claim_count "
+            f"({result.rubric_audit.supported_claim_count}) (INV-PROJ-002)."
+        )
+        raise ValueError(msg)
+
+
 class DomainProfileRunResult(BaseModel):
     """Sealed domain research run uniting EpistemicDossier, typed records, rubric, and draft."""
 
@@ -491,8 +515,8 @@ class DomainProfileRunResult(BaseModel):
     domain_records: Annotated[
         tuple[DomainTypedRecord, ...],
         WIRE_TUPLE_VALIDATOR,
-        Field(min_length=1, max_length=128),
-    ]
+        Field(max_length=128),
+    ] = ()
     core_envelopes: Annotated[
         tuple[ValidatedCoreEnvelope, ...],
         WIRE_TUPLE_VALIDATOR,
@@ -513,9 +537,18 @@ class DomainProfileRunResult(BaseModel):
         if self.capacities_dry_run and self.capacities_receipt is not None:
             msg = "DomainProfileRunResult with capacities_dry_run=True forbids capacities_receipt."
             raise ValueError(msg)
+        _assert_run_result_record_cardinality(self)
         expected_cls = _EXPECTED_RECORD_TYPE_BY_KIND[self.profile_kind]
         claim_ids = {claim.claim_id for claim in self.dossier.claims}
+        verdicts_by_claim = {
+            v.claim_id: v.outcome for v in self.dossier.verdicts if v.claim_id in claim_ids
+        }
         artifacts_by_uri = {art.artifact_uri: art for art in self.dossier.archived_artifacts}
         for record in self.domain_records:
-            _verify_record_against_dossier(record, expected_cls, claim_ids, artifacts_by_uri)
+            _verify_record_against_dossier(
+                record,
+                expected_cls,
+                verdicts_by_claim,
+                artifacts_by_uri,
+            )
         return self

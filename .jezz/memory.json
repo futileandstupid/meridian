@@ -209,6 +209,28 @@
         "test_hypothesis_inv019_multi_feed_quarantine_vs_fail_closed_airlocks",
         "test_inv019_cli_and_mcp_vertical_ingest_failed_feeds_and_version"
       ]
+    },
+    {
+      "mandate_id": "MND-MERIDIAN-13-CLAIM-PROJECTION-V030",
+      "title": "Slice 9 — SUPPORTED-Only Domain Claim Projection and Augur v0.3.0 Attribution Seam",
+      "artifact_digest": "49553b9b31eb81cfce27813c3d047bd251b8b068628b434b28bfa1542f9671fc",
+      "invariants": [
+        "INV-020 (meridian.profiles.runner.project_dossier_to_domain_records): INV-PROJ-001: project_dossier_to_domain_records and evaluate_profile_rubric admit a SynthesizedClaim exclusively when admits_claim_for_projection holds for its FalsificationVerdict disposition and secondary direct-quotation span status, preserving CONTESTED and REFUTED claims inside EpistemicDossier while excluding them from domain_records and core_envelopes.",
+        "INV-021 (meridian.domain.schemas.DomainProfileRunResult): INV-PROJ-002: DomainProfileRunResult.domain_records permits empty tuples when rubric_audit.passed is False and supported_claim_count equals zero, while enforcing len(domain_records) >= 1 when rubric_audit.passed is True, len(domain_records) == rubric_audit.supported_claim_count unconditionally, and ClaimDisposition.SUPPORTED verdict closure for every projected record.",
+        "INV-022 (meridian.profiles.runner.ProfileExecutionDeps): INV-PIN-003: ProfileExecutionDeps accepts an optional UpstreamCitationVerifierPort and execute_domain_profile forwards citation_verifier into augur.kernel.run_epistemic_research exclusively when permitted by profile posture and connector allowlist."
+      ],
+      "contract_symbols": [
+        "meridian.domain.schemas.DomainProfileRunResult",
+        "meridian.profiles.runner.GuardedCitationVerifier",
+        "meridian.profiles.runner.ProfileExecutionDeps",
+        "meridian.profiles.runner.evaluate_profile_rubric",
+        "meridian.profiles.runner.project_dossier_to_domain_records",
+        "meridian.profiles.runner.execute_domain_profile",
+        "meridian.gateway.mcp_server.build_meridian_mcp_server",
+        "test_inv_proj_002_domain_run_result_zero_supported_and_verdict_closure",
+        "test_inv_proj_001_003_supported_only_projection_and_verifier_forwarding",
+        "test_inv019_cli_and_mcp_vertical_ingest_failed_feeds_and_version"
+      ]
     }
   ],
   "architectural_notes": [],

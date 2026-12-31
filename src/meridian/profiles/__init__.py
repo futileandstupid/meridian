@@ -16,6 +16,7 @@ from meridian.profiles.catalog import (
 )
 from meridian.profiles.runner import (
     BoundedProfileWallTimeoutSec,
+    GuardedCitationVerifier,
     ProfileExecutionDeps,
     ProfileExecutionRequest,
     compute_profile_wall_timeout_sec,
@@ -30,6 +31,7 @@ __all__ = [
     "SOFTWARE_ADVISORY_PROFILE",
     "BoundedProfileWallTimeoutSec",
     "ConnectorPortSeq",
+    "GuardedCitationVerifier",
     "GuardedConnectorPort",
     "ProfileExecutionDeps",
     "ProfileExecutionRequest",

@@ -45,7 +45,6 @@ from bedrock.domain import (
     EmbeddingVectorTuple,
     HybridSearchHit,
     IndexedPassage,
-    ProvenanceSpan,
 )
 from bedrock.index import LanceHybridIndex
 from bedrock.local import LocalCasArtifactLake, LocalSqliteStateStore
@@ -59,6 +58,8 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import CallToolResult
 from pydantic import SecretStr, ValidationError
+from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart
+from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.models.test import TestModel
 
 from meridian.connectors import FeedConnectorConfig, FeedPollFailure, FeedVerticalConnector
@@ -257,6 +258,40 @@ class _GatedWriteStubConnector:
         return ()
 
 
+def _build_anchor_synth_model(
+    claim_id: str,
+    doc_text: str,
+    confidence: float = 0.91,
+) -> FunctionModel:
+    def _synth_fn(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        prompt_str = " ".join(str(m) for m in messages)
+        psg_id = next(
+            part.removeprefix("passage_id=")
+            for part in prompt_str.split()
+            if part.startswith("passage_id=")
+        )
+        return ModelResponse(
+            parts=[
+                ToolCallPart(
+                    tool_name=info.output_tools[0].name,
+                    args={
+                        "claims": [
+                            {
+                                "claim_id": claim_id,
+                                "statement": doc_text,
+                                "confidence": confidence,
+                                "passage_id": psg_id,
+                                "verbatim_anchors": [doc_text],
+                            }
+                        ]
+                    },
+                )
+            ]
+        )
+
+    return FunctionModel(_synth_fn)
+
+
 def _build_cli_research_deps(
     tmp_path: Path,
     cap_http: httpx.AsyncClient | None = None,
@@ -266,25 +301,7 @@ def _build_cli_research_deps(
     lake = LocalCasArtifactLake(ContainedPath.from_parts(tmp_path, "cli_lake"))
     state = LocalSqliteStateStore(ContainedPath.from_parts(tmp_path, "cli_state.db"))
     doc_text = "Critical CVE-2026-9900 vulnerability in gateway parser < 1.2.0."
-    rec = lake.put_blob(doc_text.encode("utf-8"), media_type="text/plain")
-    span = ProvenanceSpan(
-        artifact_uri=rec.artifact_uri,
-        artifact_sha256=rec.sha256_hex,
-        start_byte=0,
-        end_byte=rec.size_bytes,
-    )
-    synth = TestModel(
-        custom_output_args={
-            "claims": [
-                {
-                    "claim_id": "clm-gw-1",
-                    "statement": doc_text,
-                    "confidence": 0.91,
-                    "provenance_spans": [span.model_dump()],
-                }
-            ]
-        }
-    )
+    synth = _build_anchor_synth_model("clm-gw-1", doc_text, confidence=0.91)
     fals = TestModel(
         custom_output_args={
             "outcome": "supported",
@@ -949,24 +966,7 @@ async def test_inv015_and_inv016_bedrock_manifest_ports_and_capacities_v2_cli_mc
     doc_text = "Critical CVE-2026-5511 advisory archived in S3 lake."
     s3_rec = s3_lake.put_blob(doc_text.encode("utf-8"), media_type="text/plain")
     assert s3_rec.artifact_uri.startswith("s3://meridian-sor-lake/meridian/sha256/")
-    span = ProvenanceSpan(
-        artifact_uri=s3_rec.artifact_uri,
-        artifact_sha256=s3_rec.sha256_hex,
-        start_byte=0,
-        end_byte=s3_rec.size_bytes,
-    )
-    synth = TestModel(
-        custom_output_args={
-            "claims": [
-                {
-                    "claim_id": "clm-aws-1",
-                    "statement": doc_text,
-                    "confidence": 0.92,
-                    "provenance_spans": [span.model_dump()],
-                }
-            ]
-        }
-    )
+    synth = _build_anchor_synth_model("clm-aws-1", doc_text, confidence=0.92)
     fals = TestModel(
         custom_output_args={
             "outcome": "supported",
@@ -1105,7 +1105,7 @@ async def _assert_inv015_inv016_ingest_and_mcp_toml(
             falsifier_model_override=cli_deps.falsifier_runtime_model,
         ),
     )
-    assert mcp_server.version == "0.2.3"
+    assert mcp_server.version == "0.3.0"
     _ = await mcp_server.call_tool(
         "meridian_run_profile",
         {
@@ -1482,7 +1482,7 @@ async def _assert_inv019_mcp_and_all_dead_gateway(
             state_store=mcp_store,
         ),
     )
-    assert server.version == "0.2.3"
+    assert server.version == "0.3.0"
     mcp_res = await server.call_tool(
         "meridian_ingest_vertical",
         {"connector_id": "feeds", "limit": 10},
@@ -1545,12 +1545,12 @@ async def _assert_inv019_mcp_and_all_dead_gateway(
 async def test_inv019_cli_and_mcp_vertical_ingest_failed_feeds_and_version(
     tmp_path: Path,
 ) -> None:
-    """CLI and stdio MCP surface McpConnectorIngestReport.failed_feeds and v0.2.3 version."""
+    """CLI and stdio MCP surface McpConnectorIngestReport.failed_feeds and v0.3.0 version."""
     repo_anchor = Path(__file__).resolve().parents[1]
     pyproject_cp = ContainedPath.from_parts(repo_anchor, "pyproject.toml")
     pyproject_doc = tomllib.loads(pyproject_cp.resolved_path.read_text(encoding="utf-8"))
     project_tbl = pyproject_doc.get("project", {})
-    assert isinstance(project_tbl, dict) and project_tbl.get("version") == "0.2.3"
+    assert isinstance(project_tbl, dict) and project_tbl.get("version") == "0.3.0"
 
     def _handler(req: httpx.Request) -> httpx.Response:
         if req.url.path == "/rss.xml":

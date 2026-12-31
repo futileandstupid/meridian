@@ -760,3 +760,185 @@ def test_hypothesis_inv017_resolve_effective_profile_cross_family_and_timeout(
             falsifier_model=bad_fals,
             agent_timeout_sec=agent_timeout,
         )
+
+
+def _build_mixed_verdict_dossier(
+    outcomes: tuple[tuple[str, ClaimDisposition], ...],
+) -> tuple[EpistemicDossier, ProvenanceSpan]:
+    raw_blob = b"Archived multi-claim advisory text for INV-PROJ-002 closure tests."
+    digest = compute_sha256_hex(raw_blob)
+    receipt = ArtifactWriteReceipt(
+        artifact_uri=f"cas://sha256/{digest}",
+        sha256_hex=digest,
+        size_bytes=len(raw_blob),
+        media_type="text/plain",
+    )
+    span = ProvenanceSpan(
+        artifact_uri=receipt.artifact_uri,
+        artifact_sha256=digest,
+        start_byte=0,
+        end_byte=len(raw_blob),
+    )
+    claims = tuple(
+        SynthesizedClaim(
+            claim_id=cid,
+            statement=f"Statement for {cid} grounded in advisory.",
+            confidence=0.9,
+            provenance_spans=(span,),
+        )
+        for cid, _ in outcomes
+    )
+    verdicts = tuple(
+        FalsificationVerdict(
+            claim_id=cid,
+            reviewer_model="anthropic:claude-sonnet-4-6",
+            outcome=disp,
+            rationale=f"Outcome {disp.value} for {cid}.",
+        )
+        for cid, disp in outcomes
+    )
+    dossier = EpistemicDossier(
+        dossier_id="DOS-PROJ-002",
+        query="Verify INV-PROJ-002 run result closure",
+        synthesizer_model="google:gemini-3.8-flash",
+        falsifier_model="anthropic:claude-sonnet-4-6",
+        archived_artifacts=(receipt,),
+        claims=claims,
+        verdicts=verdicts,
+    )
+    return dossier, span
+
+
+def _assert_inv_proj_002_verdict_and_count_rejections(
+    mixed_dossier: EpistemicDossier,
+    span: ProvenanceSpan,
+) -> None:
+    sup_finding = SoftwareAdvisoryFinding(
+        finding_id="ADV-SUP",
+        claim_id="CLM-SUP",
+        package_or_component="example-lib",
+        summary="Supported claim finding.",
+        provenance_spans=(span,),
+    )
+    passed_audit = DomainRubricAuditReport(
+        profile_id="software_advisory",
+        passed=True,
+        supported_claim_count=1,
+        refuted_claim_count=0,
+        distinct_artifact_count=1,
+        criterion_results=(
+            DomainRubricCriterionResult(
+                criterion_id="RUB-01",
+                passed=True,
+                detail="1 supported claim.",
+                require_zero_refuted_claims=False,
+            ),
+        ),
+    )
+    with pytest.raises(ValidationError):
+        DomainProfileRunResult(
+            profile_id="software_advisory",
+            profile_kind=DomainProfileKind.SOFTWARE_ADVISORY,
+            dossier=mixed_dossier,
+            domain_records=(),
+            rubric_audit=passed_audit,
+        )
+
+    mismatch_count_audit = DomainRubricAuditReport(
+        profile_id="software_advisory",
+        passed=False,
+        supported_claim_count=2,
+        refuted_claim_count=1,
+        distinct_artifact_count=1,
+        criterion_results=(
+            DomainRubricCriterionResult(
+                criterion_id="RUB-01",
+                passed=False,
+                detail="Refuted claim present.",
+            ),
+        ),
+    )
+    with pytest.raises(ValidationError):
+        DomainProfileRunResult(
+            profile_id="software_advisory",
+            profile_kind=DomainProfileKind.SOFTWARE_ADVISORY,
+            dossier=mixed_dossier,
+            domain_records=(sup_finding,),
+            rubric_audit=mismatch_count_audit,
+        )
+
+    failed_one_sup_audit = DomainRubricAuditReport(
+        profile_id="software_advisory",
+        passed=False,
+        supported_claim_count=1,
+        refuted_claim_count=1,
+        distinct_artifact_count=1,
+        criterion_results=(
+            DomainRubricCriterionResult(
+                criterion_id="RUB-01",
+                passed=False,
+                detail="Refuted claim blocked pass.",
+            ),
+        ),
+    )
+    for bad_cid in ("CLM-CON", "CLM-REF"):
+        leaked = SoftwareAdvisoryFinding(
+            finding_id=f"ADV-{bad_cid}",
+            claim_id=bad_cid,
+            package_or_component="example-lib",
+            summary="Non-supported claim must never enter domain_records.",
+            provenance_spans=(span,),
+        )
+        with pytest.raises(ValidationError):
+            DomainProfileRunResult(
+                profile_id="software_advisory",
+                profile_kind=DomainProfileKind.SOFTWARE_ADVISORY,
+                dossier=mixed_dossier,
+                domain_records=(leaked,),
+                rubric_audit=failed_one_sup_audit,
+            )
+
+
+def test_inv_proj_002_domain_run_result_zero_supported_and_verdict_closure() -> None:
+    """DomainProfileRunResult allows empty diagnostic records and enforces SUPPORTED closure."""
+    zero_sup_dossier, span = _build_mixed_verdict_dossier(
+        (
+            ("CLM-CON", ClaimDisposition.CONTESTED),
+            ("CLM-REF", ClaimDisposition.REFUTED),
+        )
+    )
+    zero_sup_audit = DomainRubricAuditReport(
+        profile_id="software_advisory",
+        passed=False,
+        supported_claim_count=0,
+        refuted_claim_count=1,
+        distinct_artifact_count=1,
+        criterion_results=(
+            DomainRubricCriterionResult(
+                criterion_id="RUB-01",
+                passed=False,
+                detail="Zero supported claims.",
+            ),
+        ),
+    )
+    diag_result = DomainProfileRunResult(
+        profile_id="software_advisory",
+        profile_kind=DomainProfileKind.SOFTWARE_ADVISORY,
+        dossier=zero_sup_dossier,
+        domain_records=(),
+        core_envelopes=(),
+        rubric_audit=zero_sup_audit,
+    )
+    assert diag_result.domain_records == ()
+    assert diag_result.core_envelopes == ()
+    assert len(diag_result.dossier.claims) == 2
+
+    mixed_dossier, mixed_span = _build_mixed_verdict_dossier(
+        (
+            ("CLM-SUP", ClaimDisposition.SUPPORTED),
+            ("CLM-CON", ClaimDisposition.CONTESTED),
+            ("CLM-REF", ClaimDisposition.REFUTED),
+        )
+    )
+    _assert_inv_proj_002_verdict_and_count_rejections(mixed_dossier, mixed_span)
+    _ = span
