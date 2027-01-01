@@ -798,6 +798,10 @@ async def test_inv016_builtin_profiles_daily_note_default_and_capacities_v2_mode
     for profile in (SOFTWARE_ADVISORY_PROFILE, PERSONAL_SYNTHESIS_PROFILE, MEDIA_FEEDS_PROFILE):
         assert profile.default_capacities_mode == CapacitiesDraftMode.DAILY_NOTE_APPEND
         assert "capacities_list_spaces" in profile.allowed_capability_names
+    for builtin in list_builtin_profiles():
+        for criterion in builtin.rubric_criteria:
+            assert criterion.min_independent_root_witnesses == 1
+            assert criterion.require_preserved_scope_modifiers is True
         assert "capacities_list_structures" in profile.allowed_capability_names
 
     lake = LocalCasArtifactLake(ContainedPath.from_parts(tmp_path, "inv016_lake"))

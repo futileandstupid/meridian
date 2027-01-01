@@ -175,10 +175,10 @@ def _classify_scope_bucket(rel_path: str) -> str:
         or rel_path == "tests/test_profiles_and_runner.py"
     ):
         return "scope_meridian_profiles"
-    if (
-        rel_path.startswith("src/meridian/gateway/")
-        or rel_path == "tests/test_gateway_cli_and_mcp.py"
-    ):
+    if rel_path.startswith("src/meridian/gateway/") or rel_path in {
+        "tests/test_gateway_cli_and_mcp.py",
+        "tests/test_profile_corpus_graph_crucible.py",
+    }:
         return "scope_meridian_gateway"
     return "scope_meridian_domain"
 

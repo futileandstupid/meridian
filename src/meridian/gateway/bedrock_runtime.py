@@ -10,16 +10,17 @@ from augur.connectors import (
 )
 from augur.domain import HttpUrlStr
 from augur.gateway import BedrockPortOverrides, resolve_contained_manifest_path
-from bedrock.aws import DynamoOperationalStateStore, S3ArtifactLake
+from bedrock.aws import AwsDynamoS3CorpusGraph, DynamoOperationalStateStore, S3ArtifactLake
 from bedrock.domain import (
     ArtifactLakePort,
+    CorpusGraphPort,
     HybridIndexPort,
     OperationalStatePort,
     load_bedrock_manifest,
     parse_credential_vault_uri,
 )
 from bedrock.index import LanceHybridIndex
-from bedrock.local import LocalCasArtifactLake, LocalSqliteStateStore
+from bedrock.local import LocalCasArtifactLake, LocalSqliteCorpusGraph, LocalSqliteStateStore
 from jezz.guards import (
     STRICT_FROZEN_CONFIG,
     ContainedPath,
@@ -35,6 +36,7 @@ from meridian.domain import BoundedHttpTimeoutSec
 
 type GuardedLakePort = Annotated[ArtifactLakePort, InstanceGuard(ArtifactLakePort)]
 type GuardedIndexPort = Annotated[HybridIndexPort, InstanceGuard(HybridIndexPort)]
+type GuardedGraphPort = Annotated[CorpusGraphPort, InstanceGuard(CorpusGraphPort)]
 
 
 def _coerce_capacities_draft_mode(value: object) -> object:
@@ -93,6 +95,7 @@ class MeridianBedrockPorts(BaseModel):
     artifact_lake: GuardedLakePort
     hybrid_index: GuardedIndexPort
     state_store: GuardedStateStore
+    corpus_graph: GuardedGraphPort
     manifest_path: ContainedPath | None = None
     is_aws_backed: bool = False
 
@@ -135,45 +138,47 @@ def resolve_meridian_state_store(
     )
 
 
-@jezz_callable
-def resolve_meridian_bedrock_ports(
-    workspace_root: Path,
-    *,
-    cli_manifest_rel: ShortText | None = None,
-    toml_manifest_rel: ShortText | None = None,
-    overrides: BedrockPortOverrides | None = None,
+def _resolve_local_meridian_ports(
+    anchor: Path,
+    ov: BedrockPortOverrides,
 ) -> MeridianBedrockPorts:
-    """Bind offline ``.meridian`` or AWS S3/LanceDB/DynamoDB ports from a ``BedrockManifest``."""
-    anchor = workspace_root.resolve()
-    ov = overrides if overrides is not None else BedrockPortOverrides()
-    effective_rel = coalesce_bedrock_manifest_rel(cli_manifest_rel, toml_manifest_rel)
-    if effective_rel is None:
-        lake: ArtifactLakePort = (
-            ov.artifact_lake
-            if ov.artifact_lake is not None
-            else LocalCasArtifactLake(ContainedPath.from_parts(anchor, ".meridian/lake"))
-        )
-        index: HybridIndexPort = (
-            ov.hybrid_index
-            if ov.hybrid_index is not None
-            else LanceHybridIndex(
-                ContainedPath.from_parts(anchor, ".meridian/lancedb"),
-                artifact_lake=lake,
-            )
-        )
-        store: OperationalStatePort = (
-            ov.state_store
-            if ov.state_store is not None
-            else LocalSqliteStateStore(ContainedPath.from_parts(anchor, ".meridian/state.db"))
-        )
-        return MeridianBedrockPorts(
+    lake: ArtifactLakePort = (
+        ov.artifact_lake
+        if ov.artifact_lake is not None
+        else LocalCasArtifactLake(ContainedPath.from_parts(anchor, ".meridian/lake"))
+    )
+    index: HybridIndexPort = (
+        ov.hybrid_index
+        if ov.hybrid_index is not None
+        else LanceHybridIndex(
+            ContainedPath.from_parts(anchor, ".meridian/lancedb"),
             artifact_lake=lake,
-            hybrid_index=index,
-            state_store=store,
-            manifest_path=None,
-            is_aws_backed=False,
         )
+    )
+    state_db_cp = ContainedPath.from_parts(anchor, ".meridian/state.db")
+    store: OperationalStatePort = (
+        ov.state_store if ov.state_store is not None else LocalSqliteStateStore(state_db_cp)
+    )
+    graph: CorpusGraphPort = (
+        ov.corpus_graph
+        if ov.corpus_graph is not None
+        else LocalSqliteCorpusGraph(state_db_cp, lake)
+    )
+    return MeridianBedrockPorts(
+        artifact_lake=lake,
+        hybrid_index=index,
+        state_store=store,
+        corpus_graph=graph,
+        manifest_path=None,
+        is_aws_backed=False,
+    )
 
+
+def _resolve_aws_meridian_ports(
+    anchor: Path,
+    effective_rel: str,
+    ov: BedrockPortOverrides,
+) -> MeridianBedrockPorts:
     manifest_cp = resolve_contained_manifest_path(anchor, effective_rel)
     manifest = load_bedrock_manifest(manifest_cp)
     aws_lake: ArtifactLakePort = (
@@ -205,13 +210,41 @@ def resolve_meridian_bedrock_ports(
             timeout_sec=manifest.timeout_sec,
         )
     )
+    aws_graph: CorpusGraphPort = (
+        ov.corpus_graph
+        if ov.corpus_graph is not None
+        else AwsDynamoS3CorpusGraph(
+            manifest.state.table_name,
+            aws_lake,
+            region_name=manifest.aws_region,
+            timeout_sec=manifest.timeout_sec,
+        )
+    )
     return MeridianBedrockPorts(
         artifact_lake=aws_lake,
         hybrid_index=aws_index,
         state_store=aws_store,
+        corpus_graph=aws_graph,
         manifest_path=manifest_cp,
         is_aws_backed=True,
     )
+
+
+@jezz_callable
+def resolve_meridian_bedrock_ports(
+    workspace_root: Path,
+    *,
+    cli_manifest_rel: ShortText | None = None,
+    toml_manifest_rel: ShortText | None = None,
+    overrides: BedrockPortOverrides | None = None,
+) -> MeridianBedrockPorts:
+    """Bind offline ``.meridian`` or AWS S3/LanceDB/DynamoDB ports from a ``BedrockManifest``."""
+    anchor = workspace_root.resolve()
+    ov = overrides if overrides is not None else BedrockPortOverrides()
+    effective_rel = coalesce_bedrock_manifest_rel(cli_manifest_rel, toml_manifest_rel)
+    if effective_rel is None:
+        return _resolve_local_meridian_ports(anchor, ov)
+    return _resolve_aws_meridian_ports(anchor, effective_rel, ov)
 
 
 @jezz_callable

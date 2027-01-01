@@ -33,6 +33,8 @@ from meridian.domain.schemas import (
     DomainRubricCriterionResult,
     DomainSynthesisCoreRecord,
     MediaEpisodeSynthesisNote,
+    ProfileCorpusCorrelationResult,
+    ProfileDocumentOutlineResult,
     ScientificLiteratureFinding,
     SoftwareAdvisoryFinding,
     project_domain_record_to_envelope,
@@ -1018,4 +1020,137 @@ def test_inv_bib_003_scientific_literature_schema_and_rubric_report() -> None:
                     require_zero_unverified_secondary_citations=True,
                 ),
             ),
+        )
+
+
+def test_profile_graph_outline_and_correlation_schemas() -> None:
+    """ProfileDocumentOutlineResult and ProfileCorpusCorrelationResult enforce closure laws."""
+    from augur.compiler import CorpusCorrelationReport
+    from augur.domain import (
+        ArtifactSourceClass,
+        CompiledDocumentGraph,
+        FactNode,
+        FactSubtype,
+        SectionNode,
+        derive_graph_node_id,
+    )
+
+    default_crit = _build_default_criterion()
+    assert default_crit.min_independent_root_witnesses == 1
+    assert default_crit.require_preserved_scope_modifiers is True
+    with pytest.raises(ValidationError):
+        DomainRubricCriterion(
+            criterion_id="RUB-BAD-WITNESS",
+            description="Zero root witnesses must fail.",
+            min_independent_root_witnesses=0,
+        )
+
+    dossier, span = _build_fixture_dossier()
+    receipt = dossier.archived_artifacts[0]
+    root_sec = SectionNode(
+        node_id=derive_graph_node_id(
+            kind="section",
+            subtype="document_root",
+            canonical_key="0:0:root",
+            doc_sha256=receipt.sha256_hex,
+        ),
+        doc_sha256=receipt.sha256_hex,
+        subtype="document_root",
+        heading="Advisory Root",
+        depth=0,
+        ordinal=0,
+        artifact_class=ArtifactSourceClass.NORMATIVE_STANDARD,
+        provenance_spans=(span,),
+    )
+    compiled = CompiledDocumentGraph(
+        graph_namespace="meridian_software_advisory",
+        doc_sha256=receipt.sha256_hex,
+        nodes=(root_sec,),
+    )
+    outline_res = ProfileDocumentOutlineResult(
+        profile_id="software_advisory",
+        graph_namespace="meridian_software_advisory",
+        doc_sha256=receipt.sha256_hex,
+        subgraph_receipt=receipt,
+        compiled_graph=compiled,
+        rendered_outline="# Advisory Root [section:document_root]",
+    )
+    assert (
+        ProfileDocumentOutlineResult.model_validate_json(outline_res.model_dump_json()).doc_sha256
+        == receipt.sha256_hex
+    )
+    with pytest.raises(ValidationError):
+        ProfileDocumentOutlineResult(
+            profile_id="software_advisory",
+            graph_namespace="wrong_namespace",
+            doc_sha256=receipt.sha256_hex,
+            subgraph_receipt=receipt,
+            compiled_graph=compiled,
+            rendered_outline="# Advisory Root",
+        )
+
+    fact = FactNode(
+        node_id=derive_graph_node_id(
+            kind="fact",
+            subtype="vetted_consensus",
+            canonical_key="fact_01",
+            doc_sha256=None,
+        ),
+        subtype=FactSubtype.VETTED_CONSENSUS,
+        canonical_outline="CVE-2026-4242 requires upgrading example-lib to 2.1.0.",
+        independent_root_witness_count=2,
+        supporting_artifact_count=2,
+        vetting_rationale="Corroborated across two advisories.",
+        provenance_spans=(span,),
+    )
+    finding = SoftwareAdvisoryFinding(
+        finding_id="ADV-FACT-01",
+        claim_id=fact.node_id,
+        package_or_component="example-lib",
+        summary="CVE-2026-4242 requires upgrading example-lib to 2.1.0.",
+        provenance_spans=(span,),
+    )
+    env = project_domain_record_to_envelope(
+        finding,
+        profile_kind=DomainProfileKind.SOFTWARE_ADVISORY,
+    )
+    corr_report = CorpusCorrelationReport(
+        graph_namespace="meridian_software_advisory",
+        correlated_doc_count=2,
+        overlay_version=1,
+        promoted_facts=(fact,),
+    )
+    corr_res = ProfileCorpusCorrelationResult(
+        profile_id="software_advisory",
+        profile_kind=DomainProfileKind.SOFTWARE_ADVISORY,
+        graph_namespace="meridian_software_advisory",
+        correlation_report=corr_report,
+        admitted_facts=(fact,),
+        inherited_scopes_by_fact={fact.node_id: ("[scope:limitation: < 2.1.0]",)},
+        domain_records=(finding,),
+        core_envelopes=(env,),
+        rubric_passed=True,
+    )
+    round_corr = ProfileCorpusCorrelationResult.model_validate_json(corr_res.model_dump_json())
+    assert round_corr.inherited_scopes_by_fact[fact.node_id] == ("[scope:limitation: < 2.1.0]",)
+
+    with pytest.raises(ValidationError):
+        ProfileCorpusCorrelationResult(
+            profile_id="software_advisory",
+            profile_kind=DomainProfileKind.SOFTWARE_ADVISORY,
+            graph_namespace="meridian_software_advisory",
+            correlation_report=corr_report,
+            admitted_facts=(),
+            domain_records=(),
+            rubric_passed=True,
+        )
+    with pytest.raises(ValidationError):
+        ProfileCorpusCorrelationResult(
+            profile_id="software_advisory",
+            profile_kind=DomainProfileKind.SOFTWARE_ADVISORY,
+            graph_namespace="meridian_software_advisory",
+            correlation_report=corr_report,
+            admitted_facts=(fact,),
+            domain_records=(),
+            rubric_passed=False,
         )

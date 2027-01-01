@@ -3,10 +3,11 @@
 from typing import Annotated, Final
 
 import icontract
-from jezz.guards import NonNegativeInt, jezz_callable
+from jezz.guards import NonNegativeInt, PositiveInt, jezz_callable
 from pydantic import Field
 
 type CapabilityRankInt = Annotated[int, Field(ge=0, le=2)]
+type FactSubtypeRank = Annotated[int, Field(ge=0, le=4)]
 type BoundedFeedItemLimit = Annotated[int, Field(ge=1, le=200)]
 type BoundedHttpTimeoutSec = Annotated[int, Field(ge=1, le=30)]
 type BoundedBackoffDelayMs = Annotated[int, Field(ge=100, le=60_000)]
@@ -129,3 +130,42 @@ def classify_bibliographic_match_bps(
     if raw_score > 10_000:
         return 10_000
     return raw_score
+
+
+@jezz_callable
+@icontract.require(lambda fact_subtype_rank: 0 <= fact_subtype_rank <= 4)
+@icontract.require(lambda root_witness_count: root_witness_count >= 0)
+@icontract.require(lambda min_root_witnesses: min_root_witnesses >= 1)
+@icontract.ensure(
+    lambda has_dropped_required_scopes, result: (not has_dropped_required_scopes) or (not result)
+)
+@icontract.ensure(lambda fact_subtype_rank, result: (fact_subtype_rank > 1) or (not result))
+@icontract.ensure(
+    lambda fact_subtype_rank, root_witness_count, min_root_witnesses, result: (
+        (not result)
+        or (root_witness_count >= min_root_witnesses)
+        or (fact_subtype_rank == 3 and min_root_witnesses == 1)
+    )
+)
+@icontract.ensure(
+    lambda fact_subtype_rank, min_root_witnesses, has_dropped_required_scopes, result: (
+        has_dropped_required_scopes
+        or (fact_subtype_rank != 3)
+        or (min_root_witnesses != 1)
+        or result
+    )
+)
+def admits_fact_under_profile_rubric(
+    fact_subtype_rank: FactSubtypeRank,
+    root_witness_count: NonNegativeInt,
+    min_root_witnesses: PositiveInt,
+    has_dropped_required_scopes: bool,
+) -> bool:
+    """Return True iff FactNode rank, root witnesses, and preserved scopes satisfy rubric."""
+    if has_dropped_required_scopes:
+        return False
+    if fact_subtype_rank <= 1:
+        return False
+    if root_witness_count >= min_root_witnesses:
+        return True
+    return fact_subtype_rank == 3 and min_root_witnesses == 1

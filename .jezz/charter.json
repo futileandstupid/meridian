@@ -9,7 +9,7 @@
     "detected_languages": [
       "python"
     ],
-    "existing_prod_modules": 16,
+    "existing_prod_modules": 17,
     "declared_dependencies": [
       "alloy",
       "augur",
@@ -32,7 +32,7 @@
     "missing_binaries": [],
     "verified_packages": [],
     "missing_packages": [],
-    "evidence_digest": "sha256:6ad97c4e146e39c7debba50ee3fb4e0fe04addac54406550fc3de2720255f24f"
+    "evidence_digest": "sha256:4b856aba9df355d845e879cfb163c1fbc57a76d6b7eb06bac2ab6f8c74f418b2"
   },
   "detected_triggers": [
     "constrained_domain",
@@ -42,23 +42,23 @@
   "resolutions": [
     {
       "axis": "domain_ontology",
-      "summary": "Z3-proved profile-posture, vertical read-only, feed-limit, timeout, backoff, and bibliographic chimera scoring kernels, DomainResearchProfile allowlist and rubric schemas, and typed SoftwareAdvisoryFinding, CrossContextKnowledgeNote, MediaEpisodeSynthesisNote, and ScientificLiteratureFinding outputs.",
+      "summary": "Z3-proved profile-posture, vertical read-only, feed-limit, timeout, backoff, bibliographic chimera scoring, and FactNode rubric admission kernels, DomainResearchProfile allowlist and rubric schemas, profile graph outline and correlation result schemas, and typed SoftwareAdvisoryFinding, CrossContextKnowledgeNote, MediaEpisodeSynthesisNote, and ScientificLiteratureFinding outputs.",
       "decided_constraints": [
-        "Z3-proved profile-posture, vertical read-only, feed-limit, timeout, backoff, and bibliographic chimera scoring kernels, DomainResearchProfile allowlist and rubric schemas, and typed SoftwareAdvisoryFinding, CrossContextKnowledgeNote, MediaEpisodeSynthesisNote, and ScientificLiteratureFinding outputs."
+        "Z3-proved profile-posture, vertical read-only, feed-limit, timeout, backoff, bibliographic chimera scoring, and FactNode rubric admission kernels, DomainResearchProfile allowlist and rubric schemas, profile graph outline and correlation result schemas, and typed SoftwareAdvisoryFinding, CrossContextKnowledgeNote, MediaEpisodeSynthesisNote, and ScientificLiteratureFinding outputs."
       ]
     },
     {
       "axis": "hazard_mutation_policy",
-      "summary": "Host-only pass/keychain/op/env vault URI resolution, XXE DOCTYPE/ENTITY rejection on XML feeds and registry payloads, global-IP SSRF checks, streamed 512 KiB caps, READ_ONLY vertical posture, zero external bibliographic egress on personal_synthesis, and ContainedPath CLI anchors.",
+      "summary": "Host-only pass/keychain/op/env vault URI resolution, XXE DOCTYPE/ENTITY rejection on XML feeds and registry payloads, global-IP SSRF checks, streamed 512 KiB caps, READ_ONLY vertical posture, zero external bibliographic egress on personal_synthesis across dossier and corpus-graph runs, and ContainedPath CLI anchors.",
       "decided_constraints": [
-        "Host-only pass/keychain/op/env vault URI resolution, XXE DOCTYPE/ENTITY rejection on XML feeds and registry payloads, global-IP SSRF checks, streamed 512 KiB caps, READ_ONLY vertical posture, zero external bibliographic egress on personal_synthesis, and ContainedPath CLI anchors."
+        "Host-only pass/keychain/op/env vault URI resolution, XXE DOCTYPE/ENTITY rejection on XML feeds and registry payloads, global-IP SSRF checks, streamed 512 KiB caps, READ_ONLY vertical posture, zero external bibliographic egress on personal_synthesis across dossier and corpus-graph runs, and ContainedPath CLI anchors."
       ]
     },
     {
       "axis": "scope_and_exclusions",
-      "summary": "Sequential mandate slices across domain, connectors, profiles, and gateway through v0.2.0 AWS bedrock runtime, v0.2.2 [models] overrides, v0.2.3 multi-feed fault isolation, v0.3.0 SUPPORTED-only projection and augur v0.3.0 seam, and v0.4.0 bibliographic registry verifier and scientific_literature profile inside src/meridian/.",
+      "summary": "Sequential mandate slices across domain, connectors, profiles, and gateway through v0.2.0 AWS bedrock runtime, v0.2.2 [models] overrides, v0.2.3 multi-feed fault isolation, v0.3.0 SUPPORTED-only projection and augur v0.3.0 seam, v0.4.0 bibliographic registry verifier and scientific_literature profile, and v0.5.0 profile corpus-graph outline compilation and cross-document correlation inside src/meridian/.",
       "decided_constraints": [
-        "Sequential mandate slices across domain, connectors, profiles, and gateway through v0.2.0 AWS bedrock runtime, v0.2.2 [models] overrides, v0.2.3 multi-feed fault isolation, v0.3.0 SUPPORTED-only projection and augur v0.3.0 seam, and v0.4.0 bibliographic registry verifier and scientific_literature profile inside src/meridian/."
+        "Sequential mandate slices across domain, connectors, profiles, and gateway through v0.2.0 AWS bedrock runtime, v0.2.2 [models] overrides, v0.2.3 multi-feed fault isolation, v0.3.0 SUPPORTED-only projection and augur v0.3.0 seam, v0.4.0 bibliographic registry verifier and scientific_literature profile, and v0.5.0 profile corpus-graph outline compilation and cross-document correlation inside src/meridian/."
       ]
     }
   ],
@@ -805,6 +805,133 @@
         "Mutating upstream augur research kernel or bedrock persistence port protocols."
       ],
       "open_ambiguities": []
+    },
+    {
+      "mandate_id": "MND-MERIDIAN-15-CORPUS-GRAPH-CORRELATION-V050",
+      "title": "Slice 11 — Profile-Scoped Corpus Graph Outline Compilation, Deductive FactNode Vetting, and Cross-Document Correlation Views",
+      "objective": "Upgrade bedrock to v0.2.0 and augur to v0.4.0, prove deductive Z3 kernel admits_fact_under_profile_rubric in meridian.domain.bounds, extend DomainRubricCriterion and add ProfileDocumentOutlineResult and ProfileCorpusCorrelationResult in meridian.domain.schemas, implement profile-scoped compile_profile_document, inspect_profile_document_outline, and correlate_profile_corpus with SCOPED_BY preservation and personal_synthesis bibliographic egress isolation in meridian.profiles.graph_runner, wire CorpusGraphPort and CLI/MCP graph capabilities across meridian.gateway, verify the hermetic 5-document crucible including DOC-03 and DOC-05 correlation, and bump version to 0.5.0.",
+      "invariants": [
+        {
+          "invariant_id": "INV-026",
+          "statement": "INV-MRD-GRAPH-001: Meridian upgrades pins to bedrock v0.2.0 and augur v0.4.0, extends MeridianBedrockPorts with CorpusGraphPort across LocalSqliteCorpusGraph and AwsDynamoS3CorpusGraph, exposes compile_profile_document, inspect_profile_document_outline, correlate_profile_corpus, CLI subcommands, and stdio MCP tools enforcing admits_profile_capability_rank, and guarantees personal_synthesis triggers zero outbound BibliographicRegistryConnector requests.",
+          "verification_symbol": "meridian.profiles.graph_runner.compile_profile_document"
+        },
+        {
+          "invariant_id": "INV-027",
+          "statement": "INV-MRD-GRAPH-002: admits_fact_under_profile_rubric deductively rejects FactNodes with dropped required SCOPED_BY modifiers or FactSubtypeRank at or below one while admitting primary_trace_verified under single-witness thresholds and root_witness_count meeting min_root_witnesses, and correlate_profile_corpus projects admitted FactNodes with embedded SCOPED_BY constraints into DomainTypedRecords and ValidatedCoreEnvelopes.",
+          "verification_symbol": "meridian.domain.bounds.admits_fact_under_profile_rubric"
+        },
+        {
+          "invariant_id": "INV-028",
+          "statement": "INV-MRD-GRAPH-003: Across the hermetic five-document crucible, DOC-01, DOC-02, and DOC-04 compile into deterministic prose-stripped outlines and typed records under media_feeds, software_advisory, and scientific_literature, while correlating DOC-03 and DOC-05 fuses shared 501(c)(4), IRS, FEC, and Form 990 entities, contracts shared irc:26-usc-501c4 citations, attaches statutory facts-and-circumstances and appropriations-rider caveats to undercut informal under-fifty-percent political spending shorthand, and emits ValidatedCoreEnvelopes for corroborated FactNodes.",
+          "verification_symbol": "meridian.profiles.graph_runner.correlate_profile_corpus"
+        }
+      ],
+      "write_scopes": [
+        {
+          "scope_id": "scope_meridian_domain_v050",
+          "owned_files": [
+            "src/meridian/__init__.py",
+            "src/meridian/domain/__init__.py",
+            "src/meridian/domain/bounds.py",
+            "src/meridian/domain/schemas.py"
+          ],
+          "contract_symbols": [
+            "meridian.domain.bounds.admits_fact_under_profile_rubric",
+            "meridian.domain.schemas.DomainRubricCriterion",
+            "meridian.domain.schemas.ProfileDocumentOutlineResult",
+            "meridian.domain.schemas.ProfileCorpusCorrelationResult"
+          ],
+          "depends_on": []
+        },
+        {
+          "scope_id": "scope_meridian_profiles_v050",
+          "owned_files": [
+            "src/meridian/profiles/__init__.py",
+            "src/meridian/profiles/catalog.py",
+            "src/meridian/profiles/graph_runner.py"
+          ],
+          "contract_symbols": [
+            "meridian.profiles.graph_runner.ProfileGraphDeps",
+            "meridian.profiles.graph_runner.compile_profile_document",
+            "meridian.profiles.graph_runner.inspect_profile_document_outline",
+            "meridian.profiles.graph_runner.correlate_profile_corpus",
+            "meridian.profiles.catalog.list_builtin_profiles"
+          ],
+          "depends_on": [
+            "scope_meridian_domain_v050"
+          ]
+        },
+        {
+          "scope_id": "scope_meridian_gateway_v050",
+          "owned_files": [
+            ".github/workflows/jbc-gate.yml",
+            "AGENTS.md",
+            "README.md",
+            "pyproject.toml",
+            "src/meridian/gateway/__init__.py",
+            "src/meridian/gateway/bedrock_runtime.py",
+            "src/meridian/gateway/cli.py",
+            "src/meridian/gateway/mcp_server.py",
+            "src/meridian/gateway/sealer.py"
+          ],
+          "contract_symbols": [
+            "meridian.gateway.bedrock_runtime.MeridianBedrockPorts",
+            "meridian.gateway.bedrock_runtime.resolve_meridian_bedrock_ports",
+            "meridian.gateway.cli.run_meridian_cli",
+            "meridian.gateway.mcp_server.build_meridian_mcp_server",
+            "meridian.gateway.sealer.seal_meridian_workspace"
+          ],
+          "depends_on": [
+            "scope_meridian_domain_v050",
+            "scope_meridian_profiles_v050"
+          ]
+        },
+        {
+          "scope_id": "scope_v050_tests",
+          "owned_files": [
+            "tests/test_bounds.py",
+            "tests/test_domain_profiles_and_schemas.py",
+            "tests/test_gateway_cli_and_mcp.py",
+            "tests/test_profile_corpus_graph_crucible.py",
+            "tests/test_profiles_and_runner.py"
+          ],
+          "contract_symbols": [
+            "test_admits_fact_under_profile_rubric_deductive_laws",
+            "test_hypothesis_admits_fact_under_profile_rubric_properties",
+            "test_profile_graph_outline_and_correlation_schemas",
+            "test_crucible_five_document_profiles_and_doc03_doc05_correlation",
+            "test_hypothesis_scoped_by_preservation_across_all_profile_kinds"
+          ],
+          "depends_on": [
+            "scope_meridian_domain_v050",
+            "scope_meridian_gateway_v050",
+            "scope_meridian_profiles_v050"
+          ]
+        }
+      ],
+      "required_dependencies": [
+        {
+          "package": "augur",
+          "version_constraint": ">=0.4.0",
+          "scope": "runtime",
+          "import_root": "",
+          "ecosystem": null
+        },
+        {
+          "package": "bedrock",
+          "version_constraint": ">=0.2.0",
+          "scope": "runtime",
+          "import_root": "",
+          "ecosystem": null
+        }
+      ],
+      "consultation_targets": [],
+      "out_of_scope": [
+        "Mutating upstream augur research kernel or bedrock persistence port protocols.",
+        "Querying Google Scholar or uncurated web search engines inside BibliographicRegistryConnector."
+      ],
+      "open_ambiguities": []
     }
   ],
   "mandate_dependencies": [],
@@ -812,14 +939,14 @@
     {
       "mandate_id": "MND-MERIDIAN-01-DOMAIN",
       "disposition": "in_package",
-      "existing_prod_modules": 16,
-      "projected_package_modules": 16,
+      "existing_prod_modules": 17,
+      "projected_package_modules": 17,
       "max_package_modules": 100,
       "exceeds_package_ceiling": false,
       "projected_compartment_modules": 3,
       "max_compartment_modules": 35,
       "exceeds_compartment_ceiling": false,
-      "inbound_core_importers": 7,
+      "inbound_core_importers": 8,
       "is_zero_fan_in_satellite": false,
       "public_api_sufficient": false,
       "net_new_runtime_deps": [],
@@ -840,14 +967,14 @@
     {
       "mandate_id": "MND-MERIDIAN-02-CONNECTORS",
       "disposition": "in_package",
-      "existing_prod_modules": 16,
-      "projected_package_modules": 16,
+      "existing_prod_modules": 17,
+      "projected_package_modules": 17,
       "max_package_modules": 100,
       "exceeds_package_ceiling": false,
-      "projected_compartment_modules": 3,
+      "projected_compartment_modules": 4,
       "max_compartment_modules": 35,
       "exceeds_compartment_ceiling": false,
-      "inbound_core_importers": 4,
+      "inbound_core_importers": 5,
       "is_zero_fan_in_satellite": false,
       "public_api_sufficient": false,
       "net_new_runtime_deps": [],
@@ -868,8 +995,8 @@
     {
       "mandate_id": "MND-MERIDIAN-03-PROFILES",
       "disposition": "in_package",
-      "existing_prod_modules": 16,
-      "projected_package_modules": 16,
+      "existing_prod_modules": 17,
+      "projected_package_modules": 17,
       "max_package_modules": 100,
       "exceeds_package_ceiling": false,
       "projected_compartment_modules": 4,
@@ -896,8 +1023,8 @@
     {
       "mandate_id": "MND-MERIDIAN-04-GATEWAY",
       "disposition": "in_package",
-      "existing_prod_modules": 16,
-      "projected_package_modules": 16,
+      "existing_prod_modules": 17,
+      "projected_package_modules": 17,
       "max_package_modules": 100,
       "exceeds_package_ceiling": false,
       "projected_compartment_modules": 5,
@@ -924,8 +1051,8 @@
     {
       "mandate_id": "MND-MERIDIAN-09-HARDENING-INV013-014",
       "disposition": "in_package",
-      "existing_prod_modules": 16,
-      "projected_package_modules": 16,
+      "existing_prod_modules": 17,
+      "projected_package_modules": 17,
       "max_package_modules": 100,
       "exceeds_package_ceiling": false,
       "projected_compartment_modules": 5,
@@ -952,8 +1079,8 @@
     {
       "mandate_id": "MND-MERIDIAN-10-V020-RUNTIME-INV015-016",
       "disposition": "in_package",
-      "existing_prod_modules": 16,
-      "projected_package_modules": 16,
+      "existing_prod_modules": 17,
+      "projected_package_modules": 17,
       "max_package_modules": 100,
       "exceeds_package_ceiling": false,
       "projected_compartment_modules": 5,
@@ -980,14 +1107,14 @@
     {
       "mandate_id": "MND-MERIDIAN-11-MODEL-OVERRIDES-INV017-018",
       "disposition": "in_package",
-      "existing_prod_modules": 16,
-      "projected_package_modules": 16,
+      "existing_prod_modules": 17,
+      "projected_package_modules": 17,
       "max_package_modules": 100,
       "exceeds_package_ceiling": false,
       "projected_compartment_modules": 5,
       "max_compartment_modules": 35,
       "exceeds_compartment_ceiling": false,
-      "inbound_core_importers": 9,
+      "inbound_core_importers": 10,
       "is_zero_fan_in_satellite": false,
       "public_api_sufficient": false,
       "net_new_runtime_deps": [],
@@ -1008,14 +1135,14 @@
     {
       "mandate_id": "MND-MERIDIAN-12-FEED-ISOLATION-INV019",
       "disposition": "in_package",
-      "existing_prod_modules": 16,
-      "projected_package_modules": 16,
+      "existing_prod_modules": 17,
+      "projected_package_modules": 17,
       "max_package_modules": 100,
       "exceeds_package_ceiling": false,
       "projected_compartment_modules": 5,
       "max_compartment_modules": 35,
       "exceeds_compartment_ceiling": false,
-      "inbound_core_importers": 4,
+      "inbound_core_importers": 5,
       "is_zero_fan_in_satellite": false,
       "public_api_sufficient": false,
       "net_new_runtime_deps": [],
@@ -1036,14 +1163,14 @@
     {
       "mandate_id": "MND-MERIDIAN-13-CLAIM-PROJECTION-V030",
       "disposition": "in_package",
-      "existing_prod_modules": 16,
-      "projected_package_modules": 16,
+      "existing_prod_modules": 17,
+      "projected_package_modules": 17,
       "max_package_modules": 100,
       "exceeds_package_ceiling": false,
       "projected_compartment_modules": 5,
       "max_compartment_modules": 35,
       "exceeds_compartment_ceiling": false,
-      "inbound_core_importers": 9,
+      "inbound_core_importers": 10,
       "is_zero_fan_in_satellite": false,
       "public_api_sufficient": false,
       "net_new_runtime_deps": [],
@@ -1064,14 +1191,42 @@
     {
       "mandate_id": "MND-MERIDIAN-14-SCIENTIFIC-LITERATURE-V040",
       "disposition": "in_package",
-      "existing_prod_modules": 16,
+      "existing_prod_modules": 17,
       "projected_package_modules": 17,
       "max_package_modules": 100,
       "exceeds_package_ceiling": false,
       "projected_compartment_modules": 5,
       "max_compartment_modules": 35,
       "exceeds_compartment_ceiling": false,
-      "inbound_core_importers": 13,
+      "inbound_core_importers": 14,
+      "is_zero_fan_in_satellite": false,
+      "public_api_sufficient": false,
+      "net_new_runtime_deps": [],
+      "baseline_triggers": [
+        "constrained_domain",
+        "external_boundary",
+        "universal"
+      ],
+      "mandate_triggers": [
+        "constrained_domain",
+        "external_boundary",
+        "universal",
+        "verification_suite"
+      ],
+      "escalated_triggers": [],
+      "rationale": "Mandate fits within JBC-COG-006 floorplate ceilings without uncontained satellite shear."
+    },
+    {
+      "mandate_id": "MND-MERIDIAN-15-CORPUS-GRAPH-CORRELATION-V050",
+      "disposition": "in_package",
+      "existing_prod_modules": 17,
+      "projected_package_modules": 18,
+      "max_package_modules": 100,
+      "exceeds_package_ceiling": false,
+      "projected_compartment_modules": 5,
+      "max_compartment_modules": 35,
+      "exceeds_compartment_ceiling": false,
+      "inbound_core_importers": 10,
       "is_zero_fan_in_satellite": false,
       "public_api_sufficient": false,
       "net_new_runtime_deps": [],
@@ -1090,5 +1245,5 @@
       "rationale": "Mandate fits within JBC-COG-006 floorplate ceilings without uncontained satellite shear."
     }
   ],
-  "charter_seal": "sha256:93217da7b16b8e21645523da0a2a668588d6f915bb4151bf1653c099d6b99d14"
+  "charter_seal": "sha256:ccd5be0135936bae7d3d280979123f23ecd63153dabb5770445a5f19b3e21b8d"
 }
