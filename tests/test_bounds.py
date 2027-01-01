@@ -4,6 +4,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from meridian.domain.bounds import (
+    admits_fact_under_profile_rubric,
     admits_profile_capability_rank,
     admits_vertical_readonly_rank,
     clamp_backoff_delay_ms,
@@ -85,3 +86,39 @@ def test_hypothesis_classify_bibliographic_match_bps_invariants(
         assert score == 0
     if title_bps >= 7_500 and authors >= 1 and year_delta <= 2:
         assert score >= 7_250
+
+
+def test_admits_fact_under_profile_rubric_deductive_laws() -> None:
+    """FactNode rubric kernel rejects dropped scopes/rank<=1 and enforces witness laws."""
+    assert admits_fact_under_profile_rubric(4, 3, 1, True) is False
+    assert admits_fact_under_profile_rubric(0, 5, 1, False) is False
+    assert admits_fact_under_profile_rubric(1, 5, 1, False) is False
+    assert admits_fact_under_profile_rubric(3, 0, 1, False) is True
+    assert admits_fact_under_profile_rubric(3, 1, 2, False) is False
+    assert admits_fact_under_profile_rubric(2, 1, 1, False) is True
+    assert admits_fact_under_profile_rubric(2, 1, 2, False) is False
+    assert admits_fact_under_profile_rubric(4, 2, 2, False) is True
+    assert admits_fact_under_profile_rubric(4, 1, 2, False) is False
+
+
+@given(
+    rank=st.integers(min_value=0, max_value=4),
+    witnesses=st.integers(min_value=0, max_value=10),
+    min_witnesses=st.integers(min_value=1, max_value=10),
+    dropped_scopes=st.booleans(),
+)
+def test_hypothesis_admits_fact_under_profile_rubric_properties(
+    rank: int,
+    witnesses: int,
+    min_witnesses: int,
+    dropped_scopes: bool,
+) -> None:
+    """Property: admits_fact_under_profile_rubric matches deductive witness and scope formula."""
+    expected = (
+        (not dropped_scopes)
+        and (rank > 1)
+        and ((witnesses >= min_witnesses) or (rank == 3 and min_witnesses == 1))
+    )
+    assert (
+        admits_fact_under_profile_rubric(rank, witnesses, min_witnesses, dropped_scopes) is expected
+    )

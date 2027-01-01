@@ -1107,7 +1107,7 @@ async def _assert_inv015_inv016_ingest_and_mcp_toml(
             falsifier_model_override=cli_deps.falsifier_runtime_model,
         ),
     )
-    assert mcp_server.version == "0.4.0"
+    assert mcp_server.version == "0.5.0"
     _ = await mcp_server.call_tool(
         "meridian_run_profile",
         {
@@ -1484,7 +1484,7 @@ async def _assert_inv019_mcp_and_all_dead_gateway(
             state_store=mcp_store,
         ),
     )
-    assert server.version == "0.4.0"
+    assert server.version == "0.5.0"
     mcp_res = await server.call_tool(
         "meridian_ingest_vertical",
         {"connector_id": "feeds", "limit": 10},
@@ -1552,7 +1552,7 @@ async def test_inv019_cli_and_mcp_vertical_ingest_failed_feeds_and_version(
     pyproject_cp = ContainedPath.from_parts(repo_anchor, "pyproject.toml")
     pyproject_doc = tomllib.loads(pyproject_cp.resolved_path.read_text(encoding="utf-8"))
     project_tbl = pyproject_doc.get("project", {})
-    assert isinstance(project_tbl, dict) and project_tbl.get("version") == "0.4.0"
+    assert isinstance(project_tbl, dict) and project_tbl.get("version") == "0.5.0"
 
     def _handler(req: httpx.Request) -> httpx.Response:
         if req.url.path == "/rss.xml":

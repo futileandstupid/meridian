@@ -260,6 +260,37 @@
         "test_inv_bib_003_scientific_literature_profile_and_zero_egress_personal_privacy",
         "test_inv_bib_003_gateway_bibliographic_toml_and_v040_parity"
       ]
+    },
+    {
+      "mandate_id": "MND-MERIDIAN-15-CORPUS-GRAPH-CORRELATION-V050",
+      "title": "Slice 11 — Profile-Scoped Corpus Graph Outline Compilation, Deductive FactNode Vetting, and Cross-Document Correlation Views",
+      "artifact_digest": "a2b8fd7088e8cf42fa93b961d64cedae631a80ade5a358b6fabf028210582db6",
+      "invariants": [
+        "INV-026 (meridian.profiles.graph_runner.compile_profile_document): INV-MRD-GRAPH-001: Meridian upgrades pins to bedrock v0.2.0 and augur v0.4.0, extends MeridianBedrockPorts with CorpusGraphPort across LocalSqliteCorpusGraph and AwsDynamoS3CorpusGraph, exposes compile_profile_document, inspect_profile_document_outline, correlate_profile_corpus, CLI subcommands, and stdio MCP tools enforcing admits_profile_capability_rank, and guarantees personal_synthesis triggers zero outbound BibliographicRegistryConnector requests.",
+        "INV-027 (meridian.domain.bounds.admits_fact_under_profile_rubric): INV-MRD-GRAPH-002: admits_fact_under_profile_rubric deductively rejects FactNodes with dropped required SCOPED_BY modifiers or FactSubtypeRank at or below one while admitting primary_trace_verified under single-witness thresholds and root_witness_count meeting min_root_witnesses, and correlate_profile_corpus projects admitted FactNodes with embedded SCOPED_BY constraints into DomainTypedRecords and ValidatedCoreEnvelopes.",
+        "INV-028 (meridian.profiles.graph_runner.correlate_profile_corpus): INV-MRD-GRAPH-003: Across the hermetic five-document crucible, DOC-01, DOC-02, and DOC-04 compile into deterministic prose-stripped outlines and typed records under media_feeds, software_advisory, and scientific_literature, while correlating DOC-03 and DOC-05 fuses shared 501(c)(4), IRS, FEC, and Form 990 entities, contracts shared irc:26-usc-501c4 citations, attaches statutory facts-and-circumstances and appropriations-rider caveats to undercut informal under-fifty-percent political spending shorthand, and emits ValidatedCoreEnvelopes for corroborated FactNodes."
+      ],
+      "contract_symbols": [
+        "meridian.domain.bounds.admits_fact_under_profile_rubric",
+        "meridian.domain.schemas.DomainRubricCriterion",
+        "meridian.domain.schemas.ProfileDocumentOutlineResult",
+        "meridian.domain.schemas.ProfileCorpusCorrelationResult",
+        "meridian.profiles.graph_runner.ProfileGraphDeps",
+        "meridian.profiles.graph_runner.compile_profile_document",
+        "meridian.profiles.graph_runner.inspect_profile_document_outline",
+        "meridian.profiles.graph_runner.correlate_profile_corpus",
+        "meridian.profiles.catalog.list_builtin_profiles",
+        "meridian.gateway.bedrock_runtime.MeridianBedrockPorts",
+        "meridian.gateway.bedrock_runtime.resolve_meridian_bedrock_ports",
+        "meridian.gateway.cli.run_meridian_cli",
+        "meridian.gateway.mcp_server.build_meridian_mcp_server",
+        "meridian.gateway.sealer.seal_meridian_workspace",
+        "test_admits_fact_under_profile_rubric_deductive_laws",
+        "test_hypothesis_admits_fact_under_profile_rubric_properties",
+        "test_profile_graph_outline_and_correlation_schemas",
+        "test_crucible_five_document_profiles_and_doc03_doc05_correlation",
+        "test_hypothesis_scoped_by_preservation_across_all_profile_kinds"
+      ]
     }
   ],
   "architectural_notes": [],

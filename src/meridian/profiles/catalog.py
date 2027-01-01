@@ -55,6 +55,8 @@ SOFTWARE_ADVISORY_PROFILE: Final[DomainResearchProfile] = DomainResearchProfile(
             min_distinct_artifacts=1,
             min_confidence=0.65,
             require_zero_refuted_claims=True,
+            min_independent_root_witnesses=1,
+            require_preserved_scope_modifiers=True,
         ),
     ),
 )
@@ -100,6 +102,8 @@ PERSONAL_SYNTHESIS_PROFILE: Final[DomainResearchProfile] = DomainResearchProfile
             min_distinct_artifacts=1,
             min_confidence=0.6,
             require_zero_refuted_claims=True,
+            min_independent_root_witnesses=1,
+            require_preserved_scope_modifiers=True,
         ),
     ),
 )
@@ -145,6 +149,8 @@ MEDIA_FEEDS_PROFILE: Final[DomainResearchProfile] = DomainResearchProfile(
             min_distinct_artifacts=1,
             min_confidence=0.6,
             require_zero_refuted_claims=True,
+            min_independent_root_witnesses=1,
+            require_preserved_scope_modifiers=True,
         ),
     ),
 )
@@ -189,6 +195,8 @@ SCIENTIFIC_LITERATURE_PROFILE: Final[DomainResearchProfile] = DomainResearchProf
             min_confidence=0.65,
             require_zero_refuted_claims=True,
             require_zero_unverified_secondary_citations=True,
+            min_independent_root_witnesses=1,
+            require_preserved_scope_modifiers=True,
         ),
     ),
 )

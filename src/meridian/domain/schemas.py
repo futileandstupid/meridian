@@ -16,18 +16,22 @@ from alloy.domain import (
     frame_raw_wire,
     ingest_wire_with_model,
 )
+from augur.compiler import CorpusCorrelationReport
 from augur.connectors import CapacitiesDraftMode, CapacitiesDraftPublishReceipt
 from augur.domain import (
     BoundedAgentTurnTimeoutSec,
     CapabilityToolName,
     ClaimDisposition,
+    CompiledDocumentGraph,
     ConfidenceScore,
     EpistemicDossier,
+    FactNode,
     MutationPosture,
     UpstreamCitationStatus,
     WireUpstreamCitationStatus,
     are_distinct_model_families,
     classify_model_family,
+    fact_subtype_to_rank,
 )
 from bedrock.domain import ArtifactWriteReceipt, ProvenanceSpan, Sha256HexStr
 from conduit.domain import SanitizedUrlStr
@@ -42,7 +46,7 @@ from jezz.guards import (
     ShortText,
     jezz_callable,
 )
-from pydantic import BaseModel, Field, model_validator
+from pydantic import AfterValidator, BaseModel, Field, PlainSerializer, model_validator
 
 from meridian.domain.bounds import BoundedHttpTimeoutSec
 
@@ -87,6 +91,8 @@ class DomainRubricCriterion(BaseModel):
     min_confidence: ConfidenceScore = 0.6
     require_zero_refuted_claims: bool = True
     require_zero_unverified_secondary_citations: bool = False
+    min_independent_root_witnesses: PositiveInt = 1
+    require_preserved_scope_modifiers: bool = True
     required_keywords: Annotated[
         tuple[IdentifierStr, ...],
         WIRE_TUPLE_VALIDATOR,
@@ -596,4 +602,154 @@ class DomainProfileRunResult(BaseModel):
                 verdicts_by_claim,
                 artifacts_by_uri,
             )
+        return self
+
+
+type FactScopeClausesTuple = Annotated[
+    tuple[ShortText, ...],
+    WIRE_TUPLE_VALIDATOR,
+    Field(max_length=64),
+]
+
+
+def _freeze_inherited_scopes_map(
+    entries: Mapping[IdentifierStr, FactScopeClausesTuple],
+) -> Mapping[IdentifierStr, FactScopeClausesTuple]:
+    return MappingProxyType(dict(entries))
+
+
+def _empty_inherited_scopes_map() -> Mapping[IdentifierStr, FactScopeClausesTuple]:
+    return MappingProxyType({})
+
+
+def _serialize_inherited_scopes_map(
+    entries: Mapping[IdentifierStr, FactScopeClausesTuple],
+) -> dict[str, list[str]]:
+    return {key: list(clauses) for key, clauses in entries.items()}
+
+
+type InheritedScopesByFactMap = Annotated[
+    Mapping[IdentifierStr, FactScopeClausesTuple],
+    Field(max_length=1024),
+    AfterValidator(_freeze_inherited_scopes_map),
+    PlainSerializer(
+        _serialize_inherited_scopes_map,
+        return_type=dict[str, list[str]],
+        when_used="json",
+    ),
+]
+
+
+class ProfileDocumentOutlineResult(BaseModel):
+    """Sealed profile-scoped document graph compilation and zero-LLM outline result."""
+
+    model_config = STRICT_FROZEN_CONFIG
+
+    profile_id: IdentifierStr
+    graph_namespace: IdentifierStr
+    doc_sha256: Sha256HexStr
+    subgraph_receipt: ArtifactWriteReceipt
+    compiled_graph: CompiledDocumentGraph
+    rendered_outline: BoundedText
+
+    @model_validator(mode="after")
+    def _verify_graph_namespace_and_digest_closure(self) -> Self:
+        if self.compiled_graph.graph_namespace != self.graph_namespace:
+            msg = (
+                f"ProfileDocumentOutlineResult graph_namespace '{self.graph_namespace}' "
+                f"mismatches compiled_graph.graph_namespace "
+                f"'{self.compiled_graph.graph_namespace}' (INV-MRD-GRAPH-001)."
+            )
+            raise ValueError(msg)
+        if self.compiled_graph.doc_sha256 != self.doc_sha256:
+            msg = (
+                f"ProfileDocumentOutlineResult doc_sha256 '{self.doc_sha256}' mismatches "
+                f"compiled_graph.doc_sha256 '{self.compiled_graph.doc_sha256}'."
+            )
+            raise ValueError(msg)
+        return self
+
+
+def _verify_correlation_result_closure(result: ProfileCorpusCorrelationResult) -> None:
+    if result.correlation_report.graph_namespace != result.graph_namespace:
+        msg = (
+            f"ProfileCorpusCorrelationResult graph_namespace '{result.graph_namespace}' "
+            f"mismatches correlation_report.graph_namespace "
+            f"'{result.correlation_report.graph_namespace}'."
+        )
+        raise ValueError(msg)
+    if result.rubric_passed and len(result.admitted_facts) < 1:
+        msg = (
+            "ProfileCorpusCorrelationResult with rubric_passed=True requires at least one "
+            "admitted FactNode (INV-MRD-GRAPH-002)."
+        )
+        raise ValueError(msg)
+    if len(result.domain_records) != len(result.admitted_facts):
+        msg = (
+            f"ProfileCorpusCorrelationResult len(domain_records) "
+            f"({len(result.domain_records)}) mismatches len(admitted_facts) "
+            f"({len(result.admitted_facts)}) (INV-MRD-GRAPH-002)."
+        )
+        raise ValueError(msg)
+    if result.core_envelopes and len(result.core_envelopes) != len(result.domain_records):
+        msg = (
+            f"ProfileCorpusCorrelationResult len(core_envelopes) "
+            f"({len(result.core_envelopes)}) mismatches len(domain_records) "
+            f"({len(result.domain_records)})."
+        )
+        raise ValueError(msg)
+
+
+def _verify_admitted_facts_and_records(result: ProfileCorpusCorrelationResult) -> None:
+    for fact in result.admitted_facts:
+        if fact_subtype_to_rank(fact.subtype) <= 1:
+            msg = (
+                f"ProfileCorpusCorrelationResult admitted_facts prohibits contested or "
+                f"refuted FactNode '{fact.node_id}' (subtype='{fact.subtype}') "
+                "(INV-MRD-GRAPH-002)."
+            )
+            raise ValueError(msg)
+    expected_cls = _EXPECTED_RECORD_TYPE_BY_KIND[result.profile_kind]
+    for record in result.domain_records:
+        if not isinstance(record, expected_cls):
+            msg = (
+                f"ProfileCorpusCorrelationResult expected '{expected_cls.__name__}' record "
+                f"for '{result.profile_kind}', got '{type(record).__name__}'."
+            )
+            raise ValueError(msg)
+
+
+class ProfileCorpusCorrelationResult(BaseModel):
+    """Sealed profile-scoped cross-document FactNode correlation and typed record bundle."""
+
+    model_config = STRICT_FROZEN_CONFIG
+
+    profile_id: IdentifierStr
+    profile_kind: DomainProfileKind
+    graph_namespace: IdentifierStr
+    correlation_report: CorpusCorrelationReport
+    admitted_facts: Annotated[
+        tuple[FactNode, ...],
+        WIRE_TUPLE_VALIDATOR,
+        Field(max_length=1024),
+    ] = ()
+    inherited_scopes_by_fact: InheritedScopesByFactMap = Field(
+        default_factory=_empty_inherited_scopes_map,
+    )
+    domain_records: Annotated[
+        tuple[DomainTypedRecord, ...],
+        WIRE_TUPLE_VALIDATOR,
+        Field(max_length=1024),
+    ] = ()
+    core_envelopes: Annotated[
+        tuple[ValidatedCoreEnvelope, ...],
+        WIRE_TUPLE_VALIDATOR,
+        Field(max_length=1024),
+    ] = ()
+    rubric_passed: bool
+
+    @model_validator(mode="after")
+    def _enforce_rubric_and_record_cardinality(self) -> Self:
+        _verify_correlation_result_closure(self)
+        _verify_admitted_facts_and_records(self)
         return self

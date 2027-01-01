@@ -11,7 +11,12 @@ from pathlib import Path
 from typing import Annotated, Final
 
 from augur.connectors import CapacitiesConnectorConfig, CapacitiesDraftMode
-from augur.domain import ConnectorPort, MutationPosture
+from augur.domain import (
+    ArtifactSourceClass,
+    ConnectorPort,
+    MutationPosture,
+    VertexBlockingIndexPort,
+)
 from augur.gateway import BedrockPortOverrides
 from augur.kernel import HybridWebSearchAdapter
 from jezz.agents.providers import GuardedProviderModel
@@ -22,6 +27,7 @@ from jezz.guards import (
     FiniteFloat,
     InstanceGuard,
     jezz_callable,
+    read_bounded_text,
 )
 from jezz.secrets import GuardedSecretProvider
 from mcp.server.mcpserver import MCPServer
@@ -36,6 +42,7 @@ from meridian.connectors import (
 from meridian.gateway.bedrock_runtime import (
     CapacitiesCliOverrides,
     CapacitiesTomlSection,
+    GuardedGraphPort,
     GuardedIndexPort,
     GuardedLakePort,
     build_capacities_connector_config,
@@ -47,6 +54,7 @@ from meridian.gateway.mcp_server import (
     GuardedConnector,
     GuardedSearchPort,
     McpConnectorIngestReport,
+    McpProfileOutlineReport,
     McpProfilesCatalogReport,
     MeridianConnectorsToml,
     MeridianMcpDependencies,
@@ -59,10 +67,16 @@ from meridian.gateway.mcp_server import (
 )
 from meridian.gateway.sealer import GuardedGateRunner, seal_meridian_workspace
 from meridian.profiles import (
+    GuardedClusterAdjudicator,
+    GuardedWindowExtractor,
     ProfileExecutionDeps,
     ProfileExecutionRequest,
+    ProfileGraphDeps,
+    compile_profile_document,
+    correlate_profile_corpus,
     execute_domain_profile,
     get_builtin_profile,
+    inspect_profile_document_outline,
     list_builtin_profiles,
 )
 
@@ -85,6 +99,7 @@ class MeridianCliDependencies(BaseModel):
     artifact_lake: GuardedLakePort | None = None
     hybrid_index: GuardedIndexPort | None = None
     state_store: GuardedStateStore | None = None
+    corpus_graph: GuardedGraphPort | None = None
     secret_provider: GuardedSecretProvider | None = Field(default=None, repr=False)
     capacities_config: CapacitiesConnectorConfig | None = None
     capacities_http_client: GuardedAsyncHttpClient | None = None
@@ -97,6 +112,8 @@ class MeridianCliDependencies(BaseModel):
     ] = ()
     synthesizer_runtime_model: GuardedProviderModel | None = None
     falsifier_runtime_model: GuardedProviderModel | None = None
+    window_extractor: GuardedWindowExtractor | None = None
+    cluster_adjudicator: GuardedClusterAdjudicator | None = None
     gate_runner_override: GuardedGateRunner | None = None
     mcp_runner_override: GuardedMcpRunner | None = None
     cli_timeout_sec: BoundedCliTimeoutSec = _CLI_CORO_TIMEOUT_SEC
@@ -216,6 +233,59 @@ def _add_mcp_and_seal_parsers(
     p_seal.add_argument("--output-dir", dest="output_dir", default=None)
 
 
+def _add_graph_parsers(
+    sub: argparse._SubParsersAction[argparse.ArgumentParser],
+) -> None:
+    p_cmp = sub.add_parser(
+        "compile-document",
+        help="Compile a UTF-8 document into a profile-scoped bedrock subgraph and outline.",
+    )
+    p_cmp.add_argument("--profile", dest="profile_id", default="software_advisory")
+    p_cmp.add_argument("--input", dest="input_rel", required=True)
+    p_cmp.add_argument(
+        "--artifact-class",
+        dest="artifact_class",
+        choices=tuple(c.value for c in ArtifactSourceClass),
+        default=None,
+    )
+    p_cmp.add_argument("--title-hint", dest="title_hint", default=None)
+    p_cmp.add_argument("--config", dest="config_path", default=None)
+    p_cmp.add_argument("--bedrock-manifest", dest="bedrock_manifest", default=None)
+
+    p_out = sub.add_parser(
+        "inspect-outline",
+        help="Render deterministic zero-LLM outline from a sealed profile document subgraph.",
+    )
+    p_out.add_argument("--profile", dest="profile_id", default="software_advisory")
+    p_out.add_argument("--doc-sha256", dest="doc_sha256", required=True)
+    p_out.add_argument(
+        "--format",
+        dest="output_format",
+        choices=("json", "markdown"),
+        default="json",
+    )
+    p_out.add_argument("--config", dest="config_path", default=None)
+    p_out.add_argument("--bedrock-manifest", dest="bedrock_manifest", default=None)
+
+    p_cor = sub.add_parser(
+        "correlate-corpus",
+        help="Correlate profile document subgraphs into vetted FactNodes and typed records.",
+    )
+    p_cor.add_argument("--profile", dest="profile_id", default="software_advisory")
+    p_cor.add_argument("--doc-sha256", dest="doc_sha256s", action="append", required=True)
+    p_cor.add_argument(
+        "--no-require-rubric-pass",
+        dest="no_require_rubric_pass",
+        action="store_true",
+        default=False,
+    )
+    p_cor.add_argument("--synthesizer-model", dest="synthesizer_model", default=None)
+    p_cor.add_argument("--falsifier-model", dest="falsifier_model", default=None)
+    p_cor.add_argument("--agent-timeout-sec", dest="agent_timeout_sec", type=int, default=None)
+    p_cor.add_argument("--config", dest="config_path", default=None)
+    p_cor.add_argument("--bedrock-manifest", dest="bedrock_manifest", default=None)
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="meridian",
@@ -223,6 +293,7 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     sub = parser.add_subparsers(dest="command", required=True)
     _add_profile_and_ingest_parsers(sub)
+    _add_graph_parsers(sub)
     _add_mcp_and_seal_parsers(sub)
     return parser
 
@@ -272,6 +343,7 @@ def _build_cli_profile_deps(
             artifact_lake=active.artifact_lake,
             hybrid_index=active.hybrid_index,
             state_store=active.state_store,
+            corpus_graph=active.corpus_graph,
         ),
     )
     search = active.search_provider or HybridWebSearchAdapter()
@@ -478,12 +550,15 @@ def _handle_mcp(
             artifact_lake=deps.artifact_lake,
             hybrid_index=deps.hybrid_index,
             state_store=deps.state_store,
+            corpus_graph=deps.corpus_graph,
             secret_provider=deps.secret_provider,
             capacities_config=deps.capacities_config,
             capacities_http_client=deps.capacities_http_client,
             bibliographic_http_client=deps.bibliographic_http_client,
             synthesizer_model_override=deps.synthesizer_runtime_model,
             falsifier_model_override=deps.falsifier_runtime_model,
+            window_extractor=deps.window_extractor,
+            cluster_adjudicator=deps.cluster_adjudicator,
         )
         if deps is not None
         else None
@@ -503,22 +578,168 @@ def _handle_mcp(
     return 0
 
 
-def _dispatch_cli(
+def _build_cli_graph_deps(
+    args: argparse.Namespace,
+    root: Path,
+    toml_cfg: MeridianConnectorsToml,
+    deps: MeridianCliDependencies | None,
+) -> ProfileGraphDeps:
+    active = deps if deps is not None else MeridianCliDependencies()
+    cfg_rel = str(args.config_path) if args.config_path is not None else None
+    cli_manifest = str(args.bedrock_manifest) if args.bedrock_manifest is not None else None
+    ports = resolve_meridian_bedrock_ports(
+        root,
+        cli_manifest_rel=cli_manifest,
+        toml_manifest_rel=toml_cfg.bedrock.manifest,
+        overrides=BedrockPortOverrides(
+            artifact_lake=active.artifact_lake,
+            hybrid_index=active.hybrid_index,
+            state_store=active.state_store,
+            corpus_graph=active.corpus_graph,
+        ),
+    )
+    connectors: tuple[ConnectorPort, ...] = (
+        active.connectors
+        if active.connectors
+        else resolve_vertical_connectors(
+            root,
+            config_rel=cfg_rel,
+            state_store=ports.state_store,
+            secret_provider=active.secret_provider,
+        )
+    )
+    bib_cfg = (
+        active.bibliographic_config
+        if active.bibliographic_config is not None
+        else (
+            build_bibliographic_connector_config(toml_cfg.bibliographic)
+            if toml_cfg.bibliographic.enabled
+            else None
+        )
+    )
+    blocking = (
+        ports.hybrid_index if isinstance(ports.hybrid_index, VertexBlockingIndexPort) else None
+    )
+    return ProfileGraphDeps(
+        artifact_lake=ports.artifact_lake,
+        state_store=ports.state_store,
+        corpus_graph=ports.corpus_graph,
+        hybrid_index=ports.hybrid_index,
+        blocking_index=blocking,
+        connectors=connectors,
+        bibliographic_config=bib_cfg,
+        bibliographic_http_client=active.bibliographic_http_client,
+    )
+
+
+def _handle_compile_document(
     args: argparse.Namespace,
     root: Path,
     deps: MeridianCliDependencies | None,
     stdout: io.TextIOBase,
 ) -> int:
-    if args.command == "list-profiles":
-        rep = McpProfilesCatalogReport(profiles=list_builtin_profiles())
-        _emit(stdout, rep.model_dump_json(indent=2))
+    base_profile = get_builtin_profile(str(args.profile_id))
+    cfg_rel = str(args.config_path) if args.config_path is not None else None
+    toml_cfg = load_contained_connectors_toml(root, cfg_rel)
+    effective_profile = resolve_profile_with_overrides(
+        base_profile,
+        models_toml=toml_cfg.models,
+    )
+    in_cp = ContainedPath.from_parts(root, str(args.input_rel))
+    raw_bytes = read_bounded_text(in_cp).encode("utf-8")
+    eff_title = (
+        str(args.title_hint) if args.title_hint is not None else in_cp.resolved_path.name[:200]
+    )
+    art_cls = (
+        ArtifactSourceClass(str(args.artifact_class)) if args.artifact_class is not None else None
+    )
+    graph_deps = _build_cli_graph_deps(args, root, toml_cfg, deps)
+    extractor = deps.window_extractor if deps is not None else None
+    result = _run_coro_sync(
+        compile_profile_document(
+            effective_profile,
+            raw_bytes,
+            deps=graph_deps,
+            artifact_class=art_cls,
+            title_hint=eff_title,
+            extractor=extractor,
+        ),
+        timeout_sec=_resolve_coro_timeout(deps),
+    )
+    _emit(stdout, result.model_dump_json(indent=2))
+    return 0
+
+
+def _handle_inspect_outline(
+    args: argparse.Namespace,
+    root: Path,
+    deps: MeridianCliDependencies | None,
+    stdout: io.TextIOBase,
+) -> int:
+    base_profile = get_builtin_profile(str(args.profile_id))
+    cfg_rel = str(args.config_path) if args.config_path is not None else None
+    toml_cfg = load_contained_connectors_toml(root, cfg_rel)
+    effective_profile = resolve_profile_with_overrides(
+        base_profile,
+        models_toml=toml_cfg.models,
+    )
+    graph_deps = _build_cli_graph_deps(args, root, toml_cfg, deps)
+    sha = str(args.doc_sha256)
+    outline = inspect_profile_document_outline(
+        effective_profile,
+        sha,
+        corpus_graph=graph_deps.corpus_graph,
+    )
+    if str(args.output_format) == "markdown":
+        _emit(stdout, outline)
         return 0
-    if args.command == "run-profile":
-        return _handle_run_profile(args, root, deps, stdout)
-    if args.command == "ingest-vertical":
-        return _handle_ingest_vertical(args, root, deps, stdout)
-    if args.command == "mcp":
-        return _handle_mcp(args, root, deps)
+    rep = McpProfileOutlineReport(
+        profile_id=effective_profile.profile_id,
+        graph_namespace=effective_profile.corpus_namespace,
+        doc_sha256=sha,
+        rendered_outline=outline,
+    )
+    _emit(stdout, rep.model_dump_json(indent=2))
+    return 0
+
+
+def _handle_correlate_corpus(
+    args: argparse.Namespace,
+    root: Path,
+    deps: MeridianCliDependencies | None,
+    stdout: io.TextIOBase,
+) -> int:
+    base_profile = get_builtin_profile(str(args.profile_id))
+    cfg_rel = str(args.config_path) if args.config_path is not None else None
+    toml_cfg = load_contained_connectors_toml(root, cfg_rel)
+    effective_profile = resolve_profile_with_overrides(
+        base_profile,
+        models_toml=toml_cfg.models,
+        call_override=_build_cli_model_override(args),
+    )
+    graph_deps = _build_cli_graph_deps(args, root, toml_cfg, deps)
+    shas = tuple(str(s) for s in args.doc_sha256s)
+    adjudicator = deps.cluster_adjudicator if deps is not None else None
+    result = _run_coro_sync(
+        correlate_profile_corpus(
+            effective_profile,
+            shas,
+            deps=graph_deps,
+            adjudicator=adjudicator,
+            require_rubric_pass=not bool(args.no_require_rubric_pass),
+        ),
+        timeout_sec=_resolve_coro_timeout(deps),
+    )
+    _emit(stdout, result.model_dump_json(indent=2))
+    return 0
+
+
+def _handle_seal_cli(
+    args: argparse.Namespace,
+    root: Path,
+    deps: MeridianCliDependencies | None,
+    stdout: io.TextIOBase,
+) -> int:
     out_dir = (
         ContainedPath.from_parts(root, str(args.output_dir)).resolved_path
         if args.output_dir is not None
@@ -534,6 +755,33 @@ def _dispatch_cli(
     )
     _emit(stdout, audit.to_markdown())
     return 0
+
+
+def _dispatch_cli(
+    args: argparse.Namespace,
+    root: Path,
+    deps: MeridianCliDependencies | None,
+    stdout: io.TextIOBase,
+) -> int:
+    match str(args.command):
+        case "list-profiles":
+            rep = McpProfilesCatalogReport(profiles=list_builtin_profiles())
+            _emit(stdout, rep.model_dump_json(indent=2))
+            return 0
+        case "run-profile":
+            return _handle_run_profile(args, root, deps, stdout)
+        case "ingest-vertical":
+            return _handle_ingest_vertical(args, root, deps, stdout)
+        case "compile-document":
+            return _handle_compile_document(args, root, deps, stdout)
+        case "inspect-outline":
+            return _handle_inspect_outline(args, root, deps, stdout)
+        case "correlate-corpus":
+            return _handle_correlate_corpus(args, root, deps, stdout)
+        case "mcp":
+            return _handle_mcp(args, root, deps)
+        case _:
+            return _handle_seal_cli(args, root, deps, stdout)
 
 
 def _map_system_exit_code(exc: SystemExit) -> CliExitCode:

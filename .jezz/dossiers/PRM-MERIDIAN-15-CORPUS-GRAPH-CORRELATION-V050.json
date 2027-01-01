@@ -1,0 +1,12 @@
+{
+  "permit_id": "PRM-MERIDIAN-15-CORPUS-GRAPH-CORRELATION-V050",
+  "mandate_id": "MND-MERIDIAN-15-CORPUS-GRAPH-CORRELATION-V050",
+  "head_sha": "25b4c93541800be0a8b87944bbcd966d5f2d27bf",
+  "red_attestation_digest": "sha256:04e5f178ba7d3f87a5faae8b4f59294f1515564b527c87e0b9f82cd9757ad81e",
+  "green_test_digest": "sha256:ccaaca1f0027fac0b2cb438d0aa3137bd9883d27102636783994192a403e65a5",
+  "artifact_digest": "sha256:a2b8fd7088e8cf42fa93b961d64cedae631a80ade5a358b6fabf028210582db6",
+  "dossier_relpath": ".jezz/dossiers/PRM-MERIDIAN-15-CORPUS-GRAPH-CORRELATION-V050.json",
+  "contract_obligations_checked": 37,
+  "sealed_at_iso": "2027-01-01T23:30:10Z",
+  "receipt_seal": "sha256:2063009019edaafd56a5d07664163a90808456587a3324a9fd0b78e332820020"
+}

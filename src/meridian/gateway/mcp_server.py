@@ -12,6 +12,7 @@ from typing import Annotated, ClassVar, Final
 from alloy.domain import ValidatedCoreEnvelope
 from augur.connectors import CapacitiesConnectorConfig
 from augur.domain import (
+    ArtifactSourceClass,
     BoundedAgentTurnTimeoutSec,
     BoundedIngestBatchLimit,
     ConnectorCapabilitySpec,
@@ -20,15 +21,17 @@ from augur.domain import (
     MutationPosture,
     MutationPostureRank,
     SearchProviderPort,
+    VertexBlockingIndexPort,
     admits_callable_posture,
 )
 from augur.gateway import BedrockPortOverrides
 from augur.kernel import HybridWebSearchAdapter
-from bedrock.domain import OperationalStatePort, parse_credential_vault_uri
+from bedrock.domain import OperationalStatePort, Sha256HexStr, parse_credential_vault_uri
 from jezz.agents.providers import GuardedProviderModel
 from jezz.guards import (
     STRICT_FROZEN_CONFIG,
     WIRE_TUPLE_VALIDATOR,
+    BoundedText,
     ContainedPath,
     IdentifierStr,
     InstanceGuard,
@@ -60,11 +63,14 @@ from meridian.domain import (
     BoundedHttpTimeoutSec,
     DomainProfileRunResult,
     DomainResearchProfile,
+    ProfileCorpusCorrelationResult,
+    ProfileDocumentOutlineResult,
     resolve_effective_profile,
 )
 from meridian.gateway.bedrock_runtime import (
     BedrockTomlSection,
     CapacitiesTomlSection,
+    GuardedGraphPort,
     GuardedIndexPort,
     GuardedLakePort,
     build_capacities_connector_config,
@@ -73,10 +79,16 @@ from meridian.gateway.bedrock_runtime import (
     resolve_meridian_state_store,
 )
 from meridian.profiles import (
+    GuardedClusterAdjudicator,
+    GuardedWindowExtractor,
     ProfileExecutionDeps,
     ProfileExecutionRequest,
+    ProfileGraphDeps,
+    compile_profile_document,
+    correlate_profile_corpus,
     execute_domain_profile,
     get_builtin_profile,
+    inspect_profile_document_outline,
     list_builtin_profiles,
 )
 
@@ -84,9 +96,14 @@ type GuardedMcpServer = Annotated[MCPServer[object], InstanceGuard(MCPServer)]
 type GuardedConnector = Annotated[ConnectorPort, InstanceGuard(ConnectorPort)]
 type ConnectorSeq = Annotated[Sequence[GuardedConnector], Field(max_length=32)]
 type GuardedSearchPort = Annotated[SearchProviderPort, InstanceGuard(SearchProviderPort)]
+type DocShaTuple = Annotated[
+    tuple[Sha256HexStr, ...],
+    WIRE_TUPLE_VALIDATOR,
+    Field(min_length=1, max_length=256),
+]
 
 DEFAULT_CONNECTORS_TOML_REL: Final[str] = ".meridian/connectors.toml"
-_SERVER_VERSION: Final[str] = "0.4.0"
+_SERVER_VERSION: Final[str] = "0.5.0"
 _MCP_HANDLER_TIMEOUT_SEC: Final[float] = 600.0
 _INSTRUCTIONS: Final[str] = (
     "Meridian Domain Research Profiles & Vertical Connector Hub. Exposes least-privilege "
@@ -245,12 +262,26 @@ class MeridianMcpDependencies(BaseModel):
     artifact_lake: GuardedLakePort | None = None
     hybrid_index: GuardedIndexPort | None = None
     state_store: GuardedStateStore | None = None
+    corpus_graph: GuardedGraphPort | None = None
     secret_provider: GuardedSecretProvider | None = Field(default=None, repr=False)
     capacities_config: CapacitiesConnectorConfig | None = None
     capacities_http_client: GuardedAsyncHttpClient | None = None
     bibliographic_http_client: GuardedAsyncHttpClient | None = None
     synthesizer_model_override: GuardedProviderModel | None = None
     falsifier_model_override: GuardedProviderModel | None = None
+    window_extractor: GuardedWindowExtractor | None = None
+    cluster_adjudicator: GuardedClusterAdjudicator | None = None
+
+
+class McpProfileOutlineReport(BaseModel):
+    """Structured report for zero-LLM profile document outline inspection."""
+
+    model_config = STRICT_FROZEN_CONFIG
+
+    profile_id: IdentifierStr
+    graph_namespace: IdentifierStr
+    doc_sha256: Sha256HexStr
+    rendered_outline: BoundedText
 
 
 class McpProfilesCatalogReport(BaseModel):
@@ -448,6 +479,7 @@ def _build_mcp_profile_deps(
             artifact_lake=(rd.artifact_lake if rd is not None else None),
             hybrid_index=(rd.hybrid_index if rd is not None else None),
             state_store=(rd.state_store if rd is not None else None),
+            corpus_graph=(rd.corpus_graph if rd is not None else None),
         ),
     )
     search = (
@@ -764,6 +796,233 @@ def _register_meridian_core_tools(
     )
 
 
+def _build_mcp_graph_deps(
+    ctx: _McpRuntimeCtx,
+    toml_cfg: MeridianConnectorsToml,
+) -> ProfileGraphDeps:
+    rd = ctx.runtime_deps
+    ports = resolve_meridian_bedrock_ports(
+        ctx.anchor,
+        cli_manifest_rel=ctx.bedrock_manifest_rel,
+        toml_manifest_rel=toml_cfg.bedrock.manifest,
+        overrides=BedrockPortOverrides(
+            artifact_lake=(rd.artifact_lake if rd is not None else None),
+            hybrid_index=(rd.hybrid_index if rd is not None else None),
+            state_store=(rd.state_store if rd is not None else None),
+            corpus_graph=(rd.corpus_graph if rd is not None else None),
+        ),
+    )
+    blocking = (
+        ports.hybrid_index if isinstance(ports.hybrid_index, VertexBlockingIndexPort) else None
+    )
+    return ProfileGraphDeps(
+        artifact_lake=ports.artifact_lake,
+        state_store=ports.state_store,
+        corpus_graph=ports.corpus_graph,
+        hybrid_index=ports.hybrid_index,
+        blocking_index=blocking,
+        connectors=ctx.active_connectors,
+        bibliographic_config=(
+            build_bibliographic_connector_config(toml_cfg.bibliographic)
+            if toml_cfg.bibliographic.enabled
+            else None
+        ),
+        bibliographic_http_client=(rd.bibliographic_http_client if rd is not None else None),
+    )
+
+
+def _resolve_mcp_compile_bytes(
+    anchor: Path,
+    content_text: str,
+    input_path: str | None,
+    title_hint: str,
+) -> tuple[bytes, str]:
+    if input_path is not None and input_path.strip():
+        in_cp = ContainedPath.from_parts(anchor, input_path.strip())
+        raw = read_bounded_text(in_cp).encode("utf-8")
+        hint = title_hint if title_hint != "Document Root" else in_cp.resolved_path.name[:200]
+        return raw, hint
+    if content_text.strip():
+        return content_text.encode("utf-8"), title_hint
+    msg = "meridian_compile_document requires non-empty 'content_text' or 'input_path'."
+    raise ValueError(msg)
+
+
+async def _execute_mcp_compile_document(
+    ctx: _McpRuntimeCtx,
+    profile_id: str,
+    doc_inputs: tuple[str, str | None, str | None, str],
+) -> ProfileDocumentOutlineResult:
+    content_text, input_path, artifact_class, title_hint = doc_inputs
+    try:
+        base_profile = get_builtin_profile(profile_id)
+        toml_cfg = load_contained_connectors_toml(ctx.anchor, ctx.config_rel)
+        effective_profile = resolve_profile_with_overrides(
+            base_profile,
+            models_toml=toml_cfg.models,
+        )
+        raw_bytes, eff_title = _resolve_mcp_compile_bytes(
+            ctx.anchor,
+            content_text,
+            input_path,
+            title_hint,
+        )
+        art_cls = ArtifactSourceClass(artifact_class) if artifact_class is not None else None
+        graph_deps = _build_mcp_graph_deps(ctx, toml_cfg)
+        extractor = ctx.runtime_deps.window_extractor if ctx.runtime_deps is not None else None
+        return await asyncio.wait_for(
+            compile_profile_document(
+                effective_profile,
+                raw_bytes,
+                deps=graph_deps,
+                artifact_class=art_cls,
+                title_hint=eff_title,
+                extractor=extractor,
+            ),
+            timeout=_MCP_HANDLER_TIMEOUT_SEC,
+        )
+    except ToolError:
+        raise
+    except Exception as exc:
+        detail = str(exc).strip() or type(exc).__name__
+        raise ToolError(detail) from exc
+
+
+def _execute_mcp_inspect_outline(
+    ctx: _McpRuntimeCtx,
+    profile_id: str,
+    doc_sha256: str,
+) -> McpProfileOutlineReport:
+    try:
+        base_profile = get_builtin_profile(profile_id)
+        toml_cfg = load_contained_connectors_toml(ctx.anchor, ctx.config_rel)
+        effective_profile = resolve_profile_with_overrides(
+            base_profile,
+            models_toml=toml_cfg.models,
+        )
+        graph_deps = _build_mcp_graph_deps(ctx, toml_cfg)
+        outline = inspect_profile_document_outline(
+            effective_profile,
+            doc_sha256,
+            corpus_graph=graph_deps.corpus_graph,
+        )
+        return McpProfileOutlineReport(
+            profile_id=effective_profile.profile_id,
+            graph_namespace=effective_profile.corpus_namespace,
+            doc_sha256=doc_sha256,
+            rendered_outline=outline,
+        )
+    except ToolError:
+        raise
+    except Exception as exc:
+        detail = str(exc).strip() or type(exc).__name__
+        raise ToolError(detail) from exc
+
+
+async def _execute_mcp_correlate_corpus(
+    ctx: _McpRuntimeCtx,
+    profile_id: str,
+    doc_sha256s: DocShaTuple,
+    require_rubric_pass: bool,
+    call_override: ProfileModelOverride,
+) -> ProfileCorpusCorrelationResult:
+    try:
+        base_profile = get_builtin_profile(profile_id)
+        toml_cfg = load_contained_connectors_toml(ctx.anchor, ctx.config_rel)
+        effective_profile = resolve_profile_with_overrides(
+            base_profile,
+            models_toml=toml_cfg.models,
+            call_override=call_override,
+        )
+        graph_deps = _build_mcp_graph_deps(ctx, toml_cfg)
+        adj = ctx.runtime_deps.cluster_adjudicator if ctx.runtime_deps is not None else None
+        return await asyncio.wait_for(
+            correlate_profile_corpus(
+                effective_profile,
+                doc_sha256s,
+                deps=graph_deps,
+                adjudicator=adj,
+                require_rubric_pass=require_rubric_pass,
+            ),
+            timeout=_MCP_HANDLER_TIMEOUT_SEC,
+        )
+    except ToolError:
+        raise
+    except Exception as exc:
+        detail = str(exc).strip() or type(exc).__name__
+        raise ToolError(detail) from exc
+
+
+def _register_meridian_graph_tools(
+    server: MCPServer[object],
+    ctx: _McpRuntimeCtx,
+) -> None:
+    async def _compile_document_tool(
+        profile_id: IdentifierStr = "software_advisory",
+        content_text: BoundedText = "",
+        input_path: ShortText | None = None,
+        artifact_class: ShortText | None = None,
+        title_hint: ShortText = "Document Root",
+    ) -> ProfileDocumentOutlineResult:
+        return await _execute_mcp_compile_document(
+            ctx,
+            profile_id,
+            (content_text, input_path, artifact_class, title_hint),
+        )
+
+    def _inspect_outline_tool(
+        profile_id: IdentifierStr,
+        doc_sha256: Sha256HexStr,
+    ) -> McpProfileOutlineReport:
+        return _execute_mcp_inspect_outline(ctx, profile_id, doc_sha256)
+
+    async def _correlate_corpus_tool(
+        profile_id: IdentifierStr,
+        doc_sha256s: DocShaTuple,
+        require_rubric_pass: bool = True,
+        synthesizer_model: IdentifierStr | None = None,
+        falsifier_model: IdentifierStr | None = None,
+        agent_timeout_sec: BoundedAgentTurnTimeoutSec | None = None,
+    ) -> ProfileCorpusCorrelationResult:
+        call_ov = ProfileModelOverride(
+            synthesizer_model=synthesizer_model,
+            falsifier_model=falsifier_model,
+            agent_timeout_sec=agent_timeout_sec,
+        )
+        return await _execute_mcp_correlate_corpus(
+            ctx,
+            profile_id,
+            doc_sha256s,
+            require_rubric_pass,
+            call_ov,
+        )
+
+    server.add_tool(
+        _compile_document_tool,
+        name="meridian_compile_document",
+        title="Compile Profile-Scoped Document Into Epistemic Subgraph & Outline",
+        description="Compile UTF-8 document into profile namespace and render zero-LLM outline.",
+        annotations=_STATEFUL_INGEST_ANNOTATIONS,
+        structured_output=True,
+    )
+    server.add_tool(
+        _inspect_outline_tool,
+        name="meridian_inspect_outline",
+        title="Inspect Deterministic Zero-LLM Profile Document Outline",
+        description="Fetch sealed profile document subgraph and render outline offline.",
+        annotations=_PURE_READ_ANNOTATIONS,
+        structured_output=True,
+    )
+    server.add_tool(
+        _correlate_corpus_tool,
+        name="meridian_correlate_profile_corpus",
+        title="Correlate Profile Corpus Into Vetted FactNodes & Domain Typed Records",
+        description="Correlate profile subgraphs, enforce witness rubric, and preserve scopes.",
+        annotations=_STATEFUL_INGEST_ANNOTATIONS,
+        structured_output=True,
+    )
+
+
 def _resolve_mcp_connectors(
     anchor: Path,
     connectors: ConnectorSeq,
@@ -835,6 +1094,7 @@ def build_meridian_mcp_server(
         runtime_deps=runtime_deps,
     )
     _register_meridian_core_tools(server, ctx)
+    _register_meridian_graph_tools(server, ctx)
     return server
 
 
